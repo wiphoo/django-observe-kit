@@ -512,3 +512,25 @@ def test_rendering_does_not_mutate_application_objects(
 
     assert dict(value) == {"password": PRIVATE, "o": [inner]}
     assert value["o"][0] is inner and inner.key == HIDDEN
+
+
+@pytest.mark.parametrize("call", LOG_CALLS)
+@pytest.mark.parametrize("shape", [_extra, _extra_nested])
+def test_what_a_repr_processor_returns_does_not_skip_the_redaction_check(
+    sentry: Sentry, shape: Any, call: str
+) -> None:
+    @dataclasses.dataclass
+    class Credentials:
+        password: str = PRIVATE
+
+    def processor(value: Any, hint: Any) -> Any:
+        return repr(value) if type(value) is Credentials else NotImplemented
+
+    global_repr_processors.append(processor)
+    try:
+        payload = _send(sentry, shape, Credentials(), call)
+    finally:
+        global_repr_processors.remove(processor)
+
+    _assert_hidden(payload)
+    assert log_sanitize.BODY_REDACTED in payload
