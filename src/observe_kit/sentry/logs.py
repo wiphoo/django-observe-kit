@@ -12,6 +12,9 @@ Levels: the stricter of ``logs`` and ``sentry``. Free text (not dict keys) is le
 unhashed when ``sentry`` is ``SENSITIVE``, because ``scrub_event`` scrubs it again at
 that level and a hash inside a URL cannot be recognised on a second pass.
 
+Objects are shown no more openly than the SDK would show them: see
+:mod:`.log_objects`.
+
 Neither hook may raise: the SDK then keeps the raw breadcrumb or event (and
 ``sentry-sdk`` 2.66 lets a ``before_breadcrumb`` error reach the logging call).
 """
@@ -28,6 +31,7 @@ from sentry_sdk.scope import add_global_event_processor
 from ..conf import PII_SINK_LOGS
 from ..log_sanitize import LOG_RECORD_CORE_FIELDS, sanitize_record, sanitize_template_and_args
 from ..pii_rules import PiiLevel, get_pii_config, marked_digests
+from .log_objects import SentryScrubber
 
 _STRICTNESS = (PiiLevel.NONE, PiiLevel.BASIC, PiiLevel.SENSITIVE)
 
@@ -52,7 +56,11 @@ class LogRecordIntegration(Integration):
         # Sentry takes the exception from ``exc_info`` itself: don't format it here.
         with marked_digests():  # ``scrub_event`` sees these values again
             clean = sanitize_record(
-                record, format_exception=lambda _: "", level=level, text_level=text_level
+                record,
+                format_exception=lambda _: "",
+                level=level,
+                text_level=text_level,
+                scrubber_class=SentryScrubber,
             )
         return clean, level, text_level
 
