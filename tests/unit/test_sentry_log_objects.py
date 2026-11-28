@@ -196,6 +196,13 @@ EXTRA = [_extra, _extra_nested, _extra_deep]
 LOG_CALLS = ["error", "info"]  # an event, and a breadcrumb on the next event
 
 
+def _at_depth_limit(call: str) -> Callable[[Any, Callable[..., None]], None]:
+    """Nest to where the SDK sends ``repr()``: one level further in an event."""
+    if call == "info":
+        return _extra_deep
+    return lambda value, log: _extra_deep({"e": value}, log)
+
+
 def _send(sentry: Sentry, shape: Any, value: Any, call: str) -> str:
     sentry.init()
     shape(value, getattr(LOGGER, call))
@@ -258,12 +265,12 @@ def test_sentry_repr_is_honoured(sentry: Sentry, shape: Any, call: str) -> None:
 
 @pytest.mark.parametrize("call", LOG_CALLS)
 def test_a_masking_dict_at_the_sdk_depth_limit_stays_masked(sentry: Sentry, call: str) -> None:
-    _assert_hidden(_send(sentry, _extra_deep, MaskedDict(o=HIDDEN), call))
+    _assert_hidden(_send(sentry, _at_depth_limit(call), MaskedDict(o=HIDDEN), call))
 
 
 @pytest.mark.parametrize("call", LOG_CALLS)
 def test_a_key_at_the_sdk_depth_limit_is_shown_by_repr(sentry: Sentry, call: str) -> None:
-    _assert_hidden(_send(sentry, _extra_deep, {_Reviewed(): 1}, call))
+    _assert_hidden(_send(sentry, _at_depth_limit(call), {_Reviewed(): 1}, call))
 
 
 class _Reviewed:

@@ -7,6 +7,12 @@ calls ``str()``, which can show what a custom ``repr`` hides. Here:
 
 - A value is opened only where its items would be shown anyway: the containers the
   SDK walks (``extra``), or ones whose ``repr`` prints their items (anywhere else).
+- The SDK calls ``__sentry_repr__`` and its repr processors, and opens containers by
+  type, only down to a nesting limit (one level less in breadcrumbs than in events);
+  from there on it sends ``repr()``. It also sends only the first entries of each
+  container. :class:`SentryScrubber` is told how many levels are left (none in
+  ``%`` arguments and a message object), so that none of this is done where the SDK
+  would not do it, and a dropped entry never lets a cut-off one move into view.
 - Anything else is shown as the SDK would show it, then scrubbed as text. The
   console walk still looks inside it: if a field or text rule would change anything
   there, the whole object is redacted, as text cannot be cleaned by key. So is an
@@ -18,8 +24,10 @@ from __future__ import annotations
 import collections
 import enum
 from collections.abc import Mapping
-from typing import Any, Callable, Dict, Tuple
+from itertools import islice
+from typing import Any, Callable, Dict, List, Optional, Tuple
 
+from django.db.models.query import QuerySet
 from django.http import QueryDict
 from django.http.request import HttpHeaders
 from django.utils.datastructures import MultiValueDict
@@ -27,11 +35,17 @@ from sentry_sdk import serializer
 from sentry_sdk.utils import safe_repr
 
 from ..conf import BODY_REDACTED
-from ..log_sanitize import _MAX_DEPTH, _SCALARS, _is_container, _plain, _plain_key, _Scrubber
+from ..log_sanitize import (
+    _MAX_DEPTH,
+    _SCALARS,
+    _is_container,
+    _is_plain_json,
+    _plain,
+    _plain_key,
+    _Scrubber,
+)
+from ..pii_rules import PiiLevel
 
-# Below this nesting in ``extra``, only containers whose ``repr`` prints their items
-# are opened: the SDK stops walking breadcrumb data there and sends ``repr()``.
-_SDK_WALK_DEPTH = 3
 _AS_IS = frozenset((str, *_SCALARS))
 _NAMEDTUPLE_REPR = collections.namedtuple("_Probe", "a").__repr__.__code__
 _PRINTS_ITS_ITEMS = frozenset(
@@ -61,59 +75,98 @@ def _repr_shows_items(value: Any) -> bool:
     return False
 
 
+def event_levels() -> int:
+    """Levels the SDK still processes at a value in an event's ``extra``.
+
+    Its depth budget starts at the ``extra`` dict itself.
+    """
+    return serializer.MAX_DATABAG_DEPTH - 1
+
+
+def breadcrumb_levels() -> int:
+    """The same for a value in breadcrumb ``data``: the budget starts at the breadcrumb."""
+    return serializer.MAX_DATABAG_DEPTH - 2
+
+
+def _printed(key: Any) -> Any:
+    try:
+        return str(key)
+    except Exception:  # noqa: BLE001 - handled per entry by ``_key``
+        return key
+
+
+def _sdk_entries(mapping: "Mapping[Any, Any]") -> "List[Tuple[Any, Any]]":
+    """The entries the SDK sends: the first few, and of keys that print alike the last."""
+    breadth = serializer.MAX_DATABAG_BREADTH
+    copied = dict(islice(mapping.items(), breadth + 1))
+    return list({_printed(k): (k, v) for k, v in islice(copied.items(), breadth)}.values())
+
+
 class SentryScrubber(_Scrubber):
-    """:class:`~observe_kit.log_sanitize._Scrubber` for what is sent to Sentry."""
+    """:class:`~observe_kit.log_sanitize._Scrubber` for what is sent to Sentry.
+
+    ``sdk_levels`` is how deep the SDK processes ``extra`` values where this goes:
+    :func:`event_levels` or :func:`breadcrumb_levels`.
+    """
+
+    def __init__(
+        self, level: PiiLevel, text_level: Optional[PiiLevel] = None, *, sdk_levels: int
+    ) -> None:
+        super().__init__(level, text_level)
+        self.sdk_levels = sdk_levels
 
     def arg(self, value: Any) -> Any:
         nodes = self.walk.nodes
         if super().arg(value) is value:  # no field rule applies: format the original
             return value
         self.walk.nodes = nodes
-        return self._rules(self._show(value, in_extra=False))
+        return self._rules(self._show(value, levels=0))
 
     def structure(self, value: Any) -> Any:
         # A container as the whole message: the SDK sent ``str(value)``.
-        return self.leaves(self._rules(self._show(value, in_extra=False, render=str)))
+        return self.leaves(self._rules(self._show(value, levels=0, render=str)))
 
     def extras(self, extras: Dict[str, Any]) -> Any:
-        shown = {name: self._show(value, in_extra=True) for name, value in extras.items()}
+        shown = {name: self._show(value, self.sdk_levels) for name, value in extras.items()}
         return self.leaves(self._rules(shown))
 
-    def _show(
-        self, value: Any, in_extra: bool, depth: int = 0, render: Callable[[Any], Any] = safe_repr
-    ) -> Any:
+    def _show(self, value: Any, levels: int, render: Callable[[Any], Any] = safe_repr) -> Any:
+        """``value`` where the SDK still processes ``levels`` levels (0: ``repr`` only)."""
         cls = type(value)
         if cls in _AS_IS:
             return value
-        sdk_walks = in_extra and depth < _SDK_WALK_DEPTH
-        if in_extra:
+        if levels > 0:
             # Such as Django's, which names an unevaluated QuerySet without running it.
-            hints = {"memo": serializer.Memo(), "remaining_depth": _SDK_WALK_DEPTH - depth}
+            hints = {"memo": serializer.Memo(), "remaining_depth": levels}
             for processor in serializer.global_repr_processors:
                 result = processor(value, hints)
                 if result is not NotImplemented:
-                    return result
-            sentry_repr = getattr(cls, "__sentry_repr__", None)
-            if callable(sentry_repr):
-                return self._opaque(value, sentry_repr)
-        if cls in (bytes, bytearray) or (sdk_walks and isinstance(value, (bytes, bytearray))):
-            return bytes(value).decode("utf-8", "replace")
-        if sdk_walks:
-            # What the SDK sends by value, whatever the object's ``repr`` says.
-            if isinstance(value, str):
-                return str.__str__(value)
+                    return self._opaque(value, lambda _: result)
+            # The SDK sends numbers as numbers, whatever hook they have.
             if isinstance(value, int):
                 return int.__int__(value)
             if isinstance(value, float):
                 return float.__float__(value)
+            sentry_repr = getattr(cls, "__sentry_repr__", None)
+            if callable(sentry_repr):
+                return self._opaque(value, sentry_repr)
+            # What the SDK sends by value, whatever the object's ``repr`` says.
+            if isinstance(value, str):
+                return str.__str__(value)
+            if isinstance(value, (bytes, bytearray)):
+                return bytes(value).decode("utf-8", "replace")
             walked = isinstance(value, (Mapping, *serializer.sequence_types))
         else:
+            if cls in (bytes, bytearray):
+                return bytes(value).decode("utf-8", "replace")
+            if isinstance(value, QuerySet) and value._result_cache is None:
+                return BODY_REDACTED  # its ``repr`` would run the query here, in the log call
             walked = _repr_shows_items(value)
         if not walked:
             return self._opaque(value, render)
-        return self._open(value, in_extra, depth)
+        return self._open(value, levels)
 
-    def _open(self, value: Any, in_extra: bool, depth: int) -> Any:
+    def _open(self, value: Any, levels: int) -> Any:
         walk = self.walk
         if id(value) in walk.path or len(walk.path) >= _MAX_DEPTH or walk.nodes < 0:
             return BODY_REDACTED
@@ -127,20 +180,18 @@ class SentryScrubber(_Scrubber):
                 value = dict(zip(fields, items)) if len(fields) == len(items) else items
             if isinstance(value, Mapping):
                 result: Dict[Any, Any] = {}
-                for key, item in value.items():
+                for key, item in _sdk_entries(value) if levels > 0 else value.items():
                     if not walk.spend():
                         result[BODY_REDACTED] = BODY_REDACTED
                         break
-                    name, unknown = self._key(key, in_extra and depth < _SDK_WALK_DEPTH)
-                    result[name] = (
-                        BODY_REDACTED if unknown else self._show(item, in_extra, depth + 1)
-                    )
+                    name, unknown = self._key(key, levels > 0)
+                    result[name] = BODY_REDACTED if unknown else self._show(item, levels - 1)
                 return result
             shown = []
-            for item in value:
+            for item in islice(value, serializer.MAX_DATABAG_BREADTH if levels > 0 else None):
                 if not walk.spend():
                     break
-                shown.append(self._show(item, in_extra, depth + 1))
+                shown.append(self._show(item, levels - 1))
             # As in the console walk: a partly filtered pair list must not be sent.
             return BODY_REDACTED if walk.nodes < 0 else shown
         finally:
@@ -180,5 +231,8 @@ class SentryScrubber(_Scrubber):
             shown = render(value)
         except Exception:  # noqa: BLE001 - a broken ``__sentry_repr__``
             return BODY_REDACTED
-        # ``__sentry_repr__`` may return anything; the rules apply to that too.
-        return shown if type(shown) is str else _plain(shown, self.walk)
+        if isinstance(shown, str):
+            return str.__str__(shown)
+        # A hook may return anything, which the SDK sends as it is. Only JSON data can
+        # be sent that way (the rules apply to it too); objects are not opened.
+        return _plain(shown, self.walk) if _is_plain_json(shown) else BODY_REDACTED

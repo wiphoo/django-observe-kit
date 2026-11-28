@@ -22,16 +22,18 @@ Neither hook may raise: the SDK then keeps the raw breadcrumb or event (and
 from __future__ import annotations
 
 import logging
+from functools import partial
 from typing import Any, Dict, Optional, Tuple
 
 import sentry_sdk
+from sentry_sdk import serializer
 from sentry_sdk.integrations import Integration
 from sentry_sdk.scope import add_global_event_processor
 
 from ..conf import PII_SINK_LOGS
 from ..log_sanitize import LOG_RECORD_CORE_FIELDS, sanitize_record, sanitize_template_and_args
 from ..pii_rules import PiiLevel, get_pii_config, marked_digests
-from .log_objects import SentryScrubber
+from .log_objects import SentryScrubber, breadcrumb_levels, event_levels
 
 _STRICTNESS = (PiiLevel.NONE, PiiLevel.BASIC, PiiLevel.SENSITIVE)
 
@@ -48,7 +50,9 @@ class LogRecordIntegration(Integration):
     def setup_once() -> None:
         add_global_event_processor(_process_event)
 
-    def _sanitize(self, record: logging.LogRecord) -> Tuple[logging.LogRecord, PiiLevel, PiiLevel]:
+    def _sanitize(
+        self, record: logging.LogRecord, sdk_levels: int
+    ) -> Tuple[logging.LogRecord, PiiLevel, PiiLevel]:
         level = max(
             get_pii_config().get_level(PII_SINK_LOGS), self.sentry_level, key=_STRICTNESS.index
         )
@@ -60,7 +64,7 @@ class LogRecordIntegration(Integration):
                 format_exception=lambda _: "",
                 level=level,
                 text_level=text_level,
-                scrubber_class=SentryScrubber,
+                scrubber_class=partial(SentryScrubber, sdk_levels=sdk_levels),
             )
         return clean, level, text_level
 
@@ -71,19 +75,24 @@ class LogRecordIntegration(Integration):
             record = hint.get("log_record")
             if record is None:
                 return crumb
-            clean = self._sanitize(record)[0]
+            clean = self._sanitize(record, breadcrumb_levels())[0]
+            # Only the entries the SDK would send, chosen before any is dropped.
+            sent = list(crumb.get("data", ()))[: serializer.MAX_DATABAG_BREADTH]
             return {
                 **crumb,
                 "message": clean.getMessage(),
-                "data": {k: v for k, v in clean.__dict__.items() if k in crumb.get("data", ())},
+                "data": {k: clean.__dict__[k] for k in sent if k in clean.__dict__},
             }
         except BaseException:  # noqa: BLE001 - drop the breadcrumb, never keep it raw
             return None
 
     def clean_event(self, event: Dict[str, Any], record: logging.LogRecord) -> None:
-        clean, level, text_level = self._sanitize(record)
+        clean, level, text_level = self._sanitize(record, event_levels())
         extra = event.get("extra")
         if isinstance(extra, dict):
+            # The SDK sends the first entries only: cut before a rule drops one.
+            for key in list(extra)[serializer.MAX_DATABAG_BREADTH :]:
+                del extra[key]
             for key in list(extra):
                 if key in record.__dict__ and key not in LOG_RECORD_CORE_FIELDS:
                     if key in clean.__dict__:
