@@ -4,6 +4,12 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+### Fixed
+
+- Sentry log data with a `sentry-sdk` whose serializer internals are missing or changed type: events are no longer dropped silently. Events and breadcrumbs are sent with the [log data withheld](https://github.com/wiphoo/django-observe-kit/blob/main/docs/pii.md#log-data-in-sentry), and one warning is logged.
+- Sentry log data: a value that raises while being cleaned (such as a custom repr processor, or a tuple subclass's `_fields`) is sent as `[Filtered]` instead of replacing the whole log record with the placeholder.
+- Sentry log data: a `datetime` subclass in `extra` or breadcrumb data is sent as the time, as the Sentry SDK does, not as its `repr()`.
+
 ## [0.1.0] - 2026-11-28
 
 First release.

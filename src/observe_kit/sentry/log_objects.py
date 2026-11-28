@@ -17,11 +17,18 @@ calls ``str()``, which can show what a custom ``repr`` hides. Here:
   console walk still looks inside it: if a field or text rule would change anything
   there, the whole object is redacted, as text cannot be cleaned by key. So is an
   object holding an unevaluated QuerySet, which can't be checked without running it.
+- A value that raises while it is being shown (a repr processor, a property, an
+  iterator) is redacted by itself; the rest of the record is kept.
+
+All of this mirrors internals of ``sentry_sdk``. :func:`sdk_drift` names one that is
+missing or changed type; :mod:`.logs` then withholds the log data. A change in how
+the SDK *behaves* is only caught by the tests, against the installed version.
 """
 
 from __future__ import annotations
 
 import collections
+import datetime
 import enum
 from collections.abc import Mapping
 from itertools import islice
@@ -32,7 +39,7 @@ from django.http import QueryDict
 from django.http.request import HttpHeaders
 from django.utils.datastructures import MultiValueDict
 from sentry_sdk import serializer
-from sentry_sdk.utils import safe_repr
+from sentry_sdk import utils as sentry_utils
 
 from ..conf import BODY_REDACTED
 from ..log_sanitize import (
@@ -73,6 +80,42 @@ def _repr_shows_items(value: Any) -> bool:
             code = getattr(cls.__repr__, "__code__", None)
             return base is tuple and code is _NAMEDTUPLE_REPR
     return False
+
+
+def _positive_int(value: Any) -> bool:
+    return type(value) is int and value > 0
+
+
+def sdk_drift() -> Optional[str]:
+    """The first ``sentry_sdk`` internal used here that is missing or changed, or ``None``."""
+    checks: Tuple[Tuple[Any, str, Callable[[Any], bool]], ...] = (
+        (serializer, "MAX_DATABAG_DEPTH", _positive_int),
+        (serializer, "MAX_DATABAG_BREADTH", _positive_int),
+        (serializer, "Memo", lambda memo: memo() is not None),
+        (serializer, "global_repr_processors", lambda found: isinstance(found, list)),
+        (
+            serializer,
+            "sequence_types",
+            lambda found: isinstance(found, list) and all(isinstance(t, type) for t in found),
+        ),
+        (sentry_utils, "format_timestamp", callable),
+    )
+    for module, name, as_expected in checks:
+        try:
+            if as_expected(getattr(module, name)):
+                continue
+        except Exception:  # noqa: BLE001 - missing, or not usable as before
+            pass
+        return name
+    return None
+
+
+def _safe_repr(value: Any) -> str:
+    """``repr(value)``, with the SDK's text for a broken one."""
+    try:
+        return repr(value)
+    except Exception:  # noqa: BLE001
+        return "<broken repr>"
 
 
 def event_levels() -> int:
@@ -130,8 +173,14 @@ class SentryScrubber(_Scrubber):
         shown = {name: self._show(value, self.sdk_levels) for name, value in extras.items()}
         return self.leaves(self._rules(shown))
 
-    def _show(self, value: Any, levels: int, render: Callable[[Any], Any] = safe_repr) -> Any:
+    def _show(self, value: Any, levels: int, render: Callable[[Any], Any] = _safe_repr) -> Any:
         """``value`` where the SDK still processes ``levels`` levels (0: ``repr`` only)."""
+        try:
+            return self._by_sdk_rules(value, levels, render)
+        except Exception:  # noqa: BLE001 - lose this value, not the whole record
+            return BODY_REDACTED
+
+    def _by_sdk_rules(self, value: Any, levels: int, render: Callable[[Any], Any]) -> Any:
         cls = type(value)
         if cls in _AS_IS:
             return value
@@ -150,6 +199,8 @@ class SentryScrubber(_Scrubber):
             sentry_repr = getattr(cls, "__sentry_repr__", None)
             if callable(sentry_repr):
                 return self._opaque(value, sentry_repr)
+            if isinstance(value, datetime.datetime):  # a subclass: the SDK sends the time
+                return self._opaque(value, sentry_utils.format_timestamp)
             # What the SDK sends by value, whatever the object's ``repr`` says.
             if isinstance(value, str):
                 return str.__str__(value)
