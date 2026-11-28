@@ -4,6 +4,12 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+### Security
+
+- Above the `NONE` level, Sentry events now redact [listed credential names](https://github.com/wiphoo/django-observe-kit/blob/main/docs/pii.md#data-you-attach-to-sentry-yourself) in data the application attaches (`extra` including top-level `access_token` / `refresh_token` / `signature`, contexts, tags, user, breadcrumb and span data, `logentry.params`, stack-frame variables, and what a `before_send` hook adds). In 0.1.0 these were sent raw. The names and rules are those of `audit()`: `code`, `key`, `session` and `sig` are not included, strings are not searched, and active `EXTRA_*` rules apply instead.
+- The result of a `before_send` hook passed to `init_sentry()` is copied before scrubbing. Cycles, very deep or very large data and values that are not JSON types become `[Filtered]`; mappings and sequences become plain dicts and lists. The `init_sentry()` docstring no longer says the hook gets an unscrubbed event.
+- If the hook or the scrubbing fails, `init_sentry()`'s `before_send` and `before_send_transaction` now return `None` (the event is dropped) instead of raising into the SDK.
+
 ### Fixed
 
 - Sentry log data with a `sentry-sdk` whose serializer internals are missing or changed type: events are no longer dropped silently. Events and breadcrumbs are sent with the [log data withheld](https://github.com/wiphoo/django-observe-kit/blob/main/docs/pii.md#log-data-in-sentry), and one warning is logged.

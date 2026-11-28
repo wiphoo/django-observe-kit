@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import copy
 import json
 import logging
 from bisect import bisect_right
@@ -39,6 +38,7 @@ from sentry_sdk.integrations import Integration
 from sentry_sdk.integrations.django import DjangoIntegration
 
 from ..conf import (
+    BODY_REDACTED,
     BODY_SECRET_KEYS,
     PII_SINK_SENTRY,
     QUERY_REDACTED,
@@ -768,8 +768,9 @@ def _is_secret_key(keys: Any, secrets: FrozenSet[str]) -> bool:
 
 
 def _redact_body_secrets(node: Any, opts: _PiiOpts) -> Any:
-    """Redact unambiguous credential fields of a parsed request body (returns a copy).
+    """Redact unambiguous credential fields of a parsed structure (returns a copy).
 
+    For parsed request bodies and the data an application attaches to an event.
     Runs before the body rules. The whole subtree under a key that an active
     drop/mask/hash rule acts on is left raw, so that rule is applied once, to the
     real value (a hash of an altered container would break correlation).
@@ -2804,6 +2805,73 @@ def _walk_with_saved_fields(event: Dict[str, Any], opts: _PiiOpts) -> None:
             ev_spans[si]["description"] = _mask_emails_in_leaves(desc)
 
 
+def _redact_app_secrets(event: Dict[str, Any], opts: _PiiOpts) -> None:
+    """Redact credential names in the data an application can attach to an event.
+
+    The same names as ``audit()`` and request bodies (:data:`BODY_SECRET_KEYS`).
+    Each container is replaced by a copy, never changed in place.
+    """
+
+    def redact(parent: Any, *keys: str) -> None:
+        if isinstance(parent, dict):
+            for key in keys:
+                if isinstance(parent.get(key), (dict, list, tuple)):
+                    parent[key] = _redact_body_secrets(parent[key], opts)
+
+    def entries(container: Any) -> Sequence[Any]:
+        if isinstance(container, dict):
+            container = container.get("values")
+        return container if isinstance(container, list) else ()
+
+    redact(event, "extra", "contexts", "user", "tags")
+    redact(event.get("logentry"), "params")
+    for crumb in entries(event.get("breadcrumbs")):
+        redact(crumb, "data")
+    for span in entries(event.get("spans")):
+        redact(span, "data", "tags")
+    for container_key in ("exception", "threads"):
+        for entry in entries(event.get(container_key)):
+            stacktrace = entry.get("stacktrace") if isinstance(entry, dict) else None
+            frames = stacktrace.get("frames") if isinstance(stacktrace, dict) else None
+            for frame in frames if isinstance(frames, list) else ():
+                redact(frame, "vars")
+
+
+# Limits on what a user ``before_send`` hook returns, which the SDK has not serialized.
+_MAX_HOOK_DEPTH = 50
+_MAX_HOOK_CONTAINERS = 100_000
+
+
+def _detached_json(node: Any) -> Any:
+    """Copy a hook's result into new plain dicts and lists the scrubbers can walk.
+
+    The hook may have attached objects the application owns (the scrubbers change
+    containers in place), cycles or very deep data. A cycle, anything past the limits,
+    and a value that cannot be sent as JSON become ``[Filtered]``.
+    """
+    path: Set[int] = set()
+    containers = 0
+
+    def walk(value: Any) -> Any:
+        nonlocal containers
+        if value is None or isinstance(value, (str, int, float, bytes, bytearray)):
+            return value
+        if not isinstance(value, (Mapping, list, tuple, set, frozenset)):
+            return BODY_REDACTED
+        containers += 1
+        if id(value) in path or len(path) >= _MAX_HOOK_DEPTH or containers > _MAX_HOOK_CONTAINERS:
+            return BODY_REDACTED
+        path.add(id(value))
+        try:
+            if isinstance(value, Mapping):
+                return {key: walk(item) for key, item in value.items()}
+            return [walk(item) for item in value]
+        finally:
+            path.discard(id(value))
+
+    return walk(node)
+
+
 _HELD = object()  # inert placeholder the multi-pass phases skip over
 
 
@@ -2882,7 +2950,10 @@ def scrub_event(
     header rules (``HTTP_AUTHORIZATION`` / ``HTTP_COOKIE`` dropped, etc.) and
     ``QUERY_STRING`` is scrubbed as a query. It honours the operator's
     ``EXTRA_DROP_HEADERS`` / ``EXTRA_MASK_FIELDS`` / ``EXTRA_HASH_FIELDS``
-    extensions. ``request.cookies``
+    extensions. In the data the application
+    attaches (``extra``, ``contexts``, ``user``, ``tags``, breadcrumb and span
+    ``data``, ...), values under a :data:`BODY_SECRET_KEYS` name become
+    ``[Filtered]``, as in ``audit()``. ``request.cookies``
     is redacted wholesale. At ``SENSITIVE`` level the client IP is hashed with
     ``hash_salt`` wherever it appears — ``request.env.REMOTE_ADDR`` and forwarded
     ``HTTP_X_FORWARDED_FOR`` / etc., ``user.ip_address``, and proxy-forwarded IP
@@ -2905,6 +2976,7 @@ def scrub_event(
     opts, header_opts, content_opts = _build_opts(
         level, hash_salt, extra_drop, extra_mask, extra_hash
     )
+    _redact_app_secrets(event, opts)
     held = _hold_fusable(event, content_opts)
     _normalize_bytes_leaves(event)
 
@@ -2950,15 +3022,20 @@ def init_sentry(
         environment: Environment name (required, max 64 chars, e.g., 'dev', 'prod')
         traces_sample_rate: Sample rate for traces (0.0 to 1.0, default 0.1)
         before_send: Optional ``(event, hint)`` hook for error events. It does not
-            replace PII scrubbing: it runs first, on the unscrubbed event, and
-            whatever it returns is then scrubbed, so data it adds is covered.
-            Returning ``None`` (or a non-dict) drops the event, as does raising.
+            replace PII scrubbing: it runs before Observe Kit's event scrubbing,
+            and whatever it returns is then scrubbed, so data it adds is covered.
+            The event it gets is not raw: the SDK's ``EventScrubber`` has already
+            run, and data built from log records is already cleaned (see below);
+            Observe Kit has not scrubbed the rest yet. In the returned event, a
+            cycle, very deep or very large data and values that are not JSON types
+            become ``[Filtered]``. Returning ``None`` (or a non-dict) drops the
+            event, as does raising.
         pii_level: Optional PII level for Sentry. If None, uses per-sink PII configuration.
         include_local_variables: Send stack-frame local variables with events. Off by
             default: they hold arbitrary application data, and key-based scrubbing
             cannot recognise all of it (a name in a variable called ``full_name``).
             When on, the usual PII scrubbing still applies, which does not redact
-            every sensitive value (e.g. names, or credentials nested in a local).
+            every sensitive value (e.g. names, or a secret inside a string).
 
     Unless the Sentry level is ``NONE``, breadcrumbs and events created by the SDK
     from log records first get the log record sanitization, at the stricter of the
@@ -3003,21 +3080,31 @@ def init_sentry(
             "and reversible via rainbow tables. Set OBSERVE_KIT['PII_HASH_SALT']."
         )
 
-    def _scrubber(event: Dict[str, Any], hint: Optional[Dict[str, Any]]) -> Dict[str, Any]:
+    def _scrub(event: Dict[str, Any], hint: Optional[Dict[str, Any]]) -> Dict[str, Any]:
         return scrub_event(event, hint, pii_level, hash_salt, extra_drop, extra_mask, extra_hash)
 
+    # Neither hook may raise. On any failure the event is dropped, never sent raw.
+    # No logging here: it could create another event, and the error can hold a secret.
     def _before_send(
         event: Dict[str, Any], hint: Optional[Dict[str, Any]]
     ) -> Optional[Dict[str, Any]]:
-        # No try/except: sentry-sdk drops the event when before_send raises.
-        if before_send is not None:
-            result = before_send(event, hint)
-            if not isinstance(result, dict):
-                return None
-            # The scrubber mutates nested containers in place, and the hook may have
-            # attached app-owned ones.
-            event = copy.deepcopy(result)
-        return _scrubber(event, hint)
+        try:
+            if before_send is not None:
+                result = before_send(event, hint)
+                if not isinstance(result, dict):
+                    return None
+                event = _detached_json(result)
+            return _scrub(event, hint)
+        except Exception:  # noqa: BLE001
+            return None
+
+    def _before_send_transaction(
+        event: Dict[str, Any], hint: Optional[Dict[str, Any]]
+    ) -> Optional[Dict[str, Any]]:
+        try:
+            return _scrub(event, hint)
+        except Exception:  # noqa: BLE001
+            return None
 
     integrations: List[Integration] = [DjangoIntegration()]
     before_breadcrumb = None
@@ -3038,7 +3125,7 @@ def init_sentry(
         before_send=_before_send,  # type: ignore[arg-type]
         # Transaction (trace) events go through a separate hook; scrub them too,
         # otherwise transaction names / span data would bypass PII_LEVELS["sentry"].
-        before_send_transaction=_scrubber,  # type: ignore[arg-type]
+        before_send_transaction=_before_send_transaction,  # type: ignore[arg-type]
         # Metrics and logs are not events, so neither hook above sees them and they
         # would leave unscrubbed: drop them all. ``enable_metrics`` is ignored by newer
         # 2.x releases, which also send ``sentry_sdk.logger`` records with
