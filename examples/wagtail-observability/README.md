@@ -45,6 +45,7 @@ uv run python src/manage.py runserver 0.0.0.0:8000
 
 - Wagtail admin is reachable at `/admin/`
 - The public page renders at `/launch-announcement/`
+- After publishing in the admin, `/metrics` shows `wagtail_pages_published_total`, the log shows a `wagtail_publish` event, and an audit row is stored. This needs `observe_kit.audit` and `observe_kit.wagtail_integration` in `INSTALLED_APPS`; pages published by `bootstrap_wagtail_demo` do not run these admin hooks
 - `http_requests_total` and `http_request_duration_seconds` are present at `/metrics`
 - Prometheus shows the `example-wagtail-observability` target as `UP`
 - Grafana shows request data for both admin and public traffic

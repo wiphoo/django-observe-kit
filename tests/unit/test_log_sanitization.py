@@ -160,8 +160,15 @@ def test_exception_text_and_stack_info(outputs: Outputs, log: logging.Logger) ->
 
 
 def test_cached_exc_text_from_an_earlier_formatter_is_sanitized(outputs: Outputs) -> None:
+    # A real logger always sets ``name``; ``makeLogRecord`` leaves it ``None``, which breaks
+    # the process-wide ``callHandlers`` patch left by any earlier real ``sentry_sdk.init()``.
     record = logging.makeLogRecord(
-        {"msg": "boom", "levelno": logging.ERROR, "exc_text": f"ValueError: {EMAIL}"}
+        {
+            "name": "app.test_log_sanitization",
+            "msg": "boom",
+            "levelno": logging.ERROR,
+            "exc_text": f"ValueError: {EMAIL}",
+        }
     )
     record.message = f"stale {EMAIL}"
     logging.getLogger().handle(record)

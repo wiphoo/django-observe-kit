@@ -37,10 +37,19 @@ INSTALLED_APPS = [
     "wagtail.admin",
     "wagtail",
     "observe_kit",
+    # Audits and counts page publish, unpublish and delete; the audit entries need observe_kit.audit.
+    "observe_kit.audit",
+    "observe_kit.wagtail_integration",
     "cmsdemo",
 ]
 
 MIDDLEWARE = [
+    "django.middleware.security.SecurityMiddleware",
+    "django.contrib.sessions.middleware.SessionMiddleware",
+    "django.middleware.common.CommonMiddleware",
+    "django.middleware.csrf.CsrfViewMiddleware",
+    "django.contrib.auth.middleware.AuthenticationMiddleware",
+    # Observe Kit goes after AuthenticationMiddleware so that it can record user_id.
     "observe_kit.otel.middleware.TraceContextMiddleware",
     "observe_kit.logging.middleware.RequestLoggingMiddleware",
     "observe_kit.metrics.middleware.PrometheusRequestMiddleware",
@@ -48,11 +57,6 @@ MIDDLEWARE = [
     "observe_kit.context_middleware.UserLoggingContextMiddleware",
     "cmsdemo.middleware.TraceContextSyncMiddleware",
     "observe_kit.sentry.middleware.SentryContextMiddleware",
-    "django.middleware.security.SecurityMiddleware",
-    "django.contrib.sessions.middleware.SessionMiddleware",
-    "django.middleware.common.CommonMiddleware",
-    "django.middleware.csrf.CsrfViewMiddleware",
-    "django.contrib.auth.middleware.AuthenticationMiddleware",
     "django.contrib.messages.middleware.MessageMiddleware",
     "django.middleware.clickjacking.XFrameOptionsMiddleware",
     "wagtail.contrib.redirects.middleware.RedirectMiddleware",
