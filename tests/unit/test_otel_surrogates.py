@@ -1,0 +1,164 @@
+"""A lone surrogate must not cost an OTLP export batch.
+
+UTF-8 cannot encode it, so protobuf rejects the log body or span name, and with it
+every other record of the batch.
+"""
+
+from __future__ import annotations
+
+import logging
+from collections.abc import Iterator
+from typing import Any
+
+import pytest
+from django.http import HttpResponse
+from django.test import RequestFactory
+from opentelemetry.exporter.otlp.proto.common._log_encoder import encode_logs
+from opentelemetry.exporter.otlp.proto.common.trace_encoder import encode_spans
+from opentelemetry.sdk._logs import LoggerProvider
+from opentelemetry.sdk._logs import export as logs_export
+from opentelemetry.sdk.trace import TracerProvider
+from opentelemetry.sdk.trace.export import SimpleSpanProcessor
+from opentelemetry.sdk.trace.export.in_memory_span_exporter import InMemorySpanExporter
+
+from observe_kit.context import get_request_context, reset_request_context, set_request_context
+from observe_kit.otel.config import SpanNamer, _SafeOTelLogHandler, enrich_span
+from observe_kit.otel.middleware import TraceContextMiddleware
+from observe_kit.otel.sanitize import record_context_exit_exception
+from observe_kit.pii_rules import PiiConfig, get_pii_config, set_pii_config
+
+# Renamed between SDK releases.
+LogExporter = getattr(logs_export, "InMemoryLogRecordExporter", None) or getattr(
+    logs_export, "InMemoryLogExporter"
+)
+
+BAD = "\ud800"
+FFFD = "�"
+
+
+@pytest.fixture(autouse=True, params=["NONE", "BASIC"])
+def level(request: pytest.FixtureRequest) -> Iterator[str]:
+    original = get_pii_config()
+    set_pii_config(PiiConfig(levels={"logs": request.param, "otel": request.param}))
+    reset_request_context()
+    yield request.param
+    set_pii_config(original)
+    reset_request_context()
+
+
+class _Unprintable:
+    """An ``extra`` object whose ``repr`` holds a surrogate."""
+
+    def __repr__(self) -> str:
+        return f"repr {BAD}"
+
+
+def _export(*calls: Any, name: str = "surrogate-test") -> tuple[list[Any], list[logging.LogRecord]]:
+    """Log through the real handler; return the exported records and what others got."""
+    exporter = LogExporter()
+    provider = LoggerProvider(shutdown_on_exit=False)
+    provider.add_log_record_processor(logs_export.SimpleLogRecordProcessor(exporter))
+    seen: list[logging.LogRecord] = []
+    other = logging.Handler()
+    other.emit = seen.append  # type: ignore[method-assign]
+    log = logging.getLogger(name)
+    log.handlers = [_SafeOTelLogHandler(logger_provider=provider), other]
+    log.propagate = False
+    log.setLevel(logging.DEBUG)
+    try:
+        for call in calls:
+            call(log)
+    finally:
+        log.handlers = []
+    batch = exporter.get_finished_logs()
+    encode_logs(batch).SerializeToString()  # what the OTLP exporter does with a batch
+    return [item.log_record for item in batch], seen
+
+
+@pytest.mark.parametrize(
+    "call",
+    [
+        lambda log: log.info(f"message {BAD}"),
+        lambda log: log.info("argument %s", BAD),
+        lambda log: log.info("mapping %(a)s", {"a": BAD}),
+        lambda log: log.info({"key": [BAD]}),
+        lambda log: log.info({BAD: "value"}),
+        lambda log: log.info(ValueError(BAD)),
+    ],
+    ids=["message", "arg", "mapping-arg", "dict-message", "dict-key", "object-message"],
+)
+def test_surrogate_in_a_log_record_is_replaced(call: Any) -> None:
+    (bad, good), _ = _export(call, lambda log: log.info("neighbour"))
+
+    assert FFFD in str(bad.body)
+    assert BAD not in str(bad.body)
+    assert good.body == "neighbour"
+
+
+def test_surrogates_in_extra_exception_and_logger_name_are_replaced() -> None:
+    def call(log: logging.Logger) -> None:
+        try:
+            raise ValueError(f"boom {BAD}")
+        except ValueError:
+            log.exception("failed", extra={"field": BAD, "obj": _Unprintable()})
+
+    (record,), _ = _export(call, name=f"name{BAD}")
+
+    assert record.attributes["field"] == FFFD
+    assert record.attributes["obj"] == f"repr {FFFD}"
+    assert record.attributes["exception.message"] == f"boom {FFFD}"
+    assert FFFD in record.attributes["exception.stacktrace"]
+
+
+def test_other_handlers_receive_the_original_record() -> None:
+    argument = [BAD]
+    nested = {"k": BAD}
+
+    _, (seen,) = _export(lambda log: log.info("%s " + BAD, argument, extra={"nested": nested}))
+
+    assert seen.msg == "%s " + BAD
+    assert seen.args == (argument,)
+    assert argument == [BAD]
+    assert seen.__dict__["nested"] is nested
+    assert nested == {"k": BAD}
+
+
+def test_surrogates_in_observe_kit_span_data_are_replaced(monkeypatch: pytest.MonkeyPatch) -> None:
+    exporter = InMemorySpanExporter()
+    provider = TracerProvider(shutdown_on_exit=False)
+    provider.add_span_processor(SimpleSpanProcessor(exporter))
+    tracer = provider.get_tracer("surrogates")
+    monkeypatch.setattr("observe_kit.otel.middleware.trace.get_tracer", lambda *_: tracer)
+
+    middleware = TraceContextMiddleware(lambda request: HttpResponse())
+    request = RequestFactory().get("/path/")
+    request.method = f"GET{BAD}"
+    middleware.process_request(request)
+    middleware.process_exception(request, ValueError(f"boom {BAD}"))
+    middleware.process_response(request, HttpResponse(status=404))
+
+    with tracer.start_as_current_span(
+        "other", record_exception=False, set_status_on_exception=False
+    ) as span:
+        record_context_exit_exception(span, ValueError(BAD))
+        context = get_request_context()
+        context.tenant_id = BAD
+        context.route = f"route {BAD}"
+        set_request_context(context)
+        enrich_span(span)
+        SpanNamer().update_span_name(span, request)
+
+    spans = exporter.get_finished_spans()
+    payload = encode_spans(spans)
+    payload.SerializeToString()
+    request_span, other = spans
+    assert FFFD in request_span.name
+    assert request_span.attributes["http.request.method"] == f"GET{FFFD}"
+    assert FFFD in request_span.status.description
+    assert request_span.events[0].attributes["exception.message"] == f"boom {FFFD}"
+    assert other.name == f"route {FFFD}"
+    assert other.attributes["tenant.id"] == FFFD
+    assert other.events[0].attributes["exception.message"] == FFFD
+    # An encoder drops an attribute it cannot encode: none may be missing.
+    exported = payload.resource_spans[0].scope_spans[0].spans[0].attributes
+    assert {a.key for a in exported} == set(request_span.attributes)

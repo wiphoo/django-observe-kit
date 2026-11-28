@@ -1,7 +1,7 @@
 """PII sanitization of everything this library writes to spans (``otel`` sink).
 
 Every span name, string attribute, exception event and status description goes
-through here. At ``NONE`` values are passed on unchanged. Nothing raises, and a
+through here. At ``NONE`` only lone surrogates are replaced. Nothing raises, and a
 value that can't be scrubbed is replaced by a placeholder, never sent raw.
 """
 
@@ -13,18 +13,17 @@ from typing import Any, Callable
 from opentelemetry.trace import Span, Status, StatusCode
 
 from ..conf import BODY_REDACTED, PII_SINK_OTEL
-from ..log_sanitize import _Scrubber
+from ..log_sanitize import _Scrubber, replace_surrogates
 from ..pii_rules import PiiLevel, get_pii_config
 
 
-def sanitizing_spans() -> bool:
-    """False at ``NONE``, where spans must look exactly as without sanitization."""
-    return get_pii_config().get_level(PII_SINK_OTEL) != PiiLevel.NONE
-
-
 def scrub_span_text(value: str) -> str:
-    """Mask emails and scrub URL credentials in a span name or string value."""
+    """Mask emails and scrub URL credentials in a span name or string value.
+
+    Lone surrogates become U+FFFD at every level: one would fail the batch export.
+    """
     try:
+        value = replace_surrogates(value)
         level = get_pii_config().get_level(PII_SINK_OTEL)
         if level == PiiLevel.NONE:
             return value
@@ -58,7 +57,7 @@ def _type_name(cls: type) -> str:
 def record_span_exception(span: Span, exception: BaseException) -> str:
     """``span.record_exception`` with a scrubbed event; return the scrubbed ``str(exception)``.
 
-    The caller must have checked :func:`sanitizing_spans`. The stack trace is
+    At ``NONE`` only lone surrogates are replaced. The stack trace is
     scrubbed as one rendered text, which covers causes, contexts, notes and
     exception groups. Never raises.
     """

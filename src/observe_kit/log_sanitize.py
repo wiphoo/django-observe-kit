@@ -18,6 +18,7 @@ import datetime
 import decimal
 import enum
 import logging
+import re
 import threading
 import traceback
 import types
@@ -31,6 +32,7 @@ from django.db.models.query import QuerySet
 from .conf import BODY_REDACTED, BODY_SECRET_KEYS, PII_SINK_LOGS, cgi_header_name
 from .pii_rules import PiiLevel, get_pii_config, sanitize_body
 from .sentry.config import _PiiOpts, _scrub_query_string, _scrub_text
+from .sentry.scrub.bare_credentials import redact_bare_credentials
 from .sentry.scrub.emails import _dedupe_masked_key
 from .settings import get_observe_kit_settings
 
@@ -49,7 +51,8 @@ _PLACEHOLDER = f"{BODY_REDACTED} observe_kit: log record could not be sanitized"
 _PLACEHOLDER_FIELDS = LOG_RECORD_CORE_FIELDS - {
     "msg", "args", "exc_info", "exc_text", "stack_info", "message", "asctime",
 }  # fmt: skip
-# Every vector ``_scrub_text`` handles needs one of these, so other strings skip it.
+# Every vector ``_scrub_text`` handles needs one of these, or is a bare ``name=value``
+# credential; other strings skip it.
 _SCRUB_TRIGGERS = ("@", "?", "#", "%", "//")
 _MAX_DEPTH = 50
 # Entries and items copied per record and output. Bounds shared references and dense
@@ -60,6 +63,31 @@ _SCALARS = (
     datetime.date, datetime.time, datetime.timedelta,
 )  # fmt: skip
 _state = threading.local()
+_SURROGATE_RE = re.compile("[\ud800-\udfff]")
+
+
+def replace_surrogates(node: Any, path: Optional[set[int]] = None) -> Any:
+    """``node`` with lone surrogates as U+FFFD, in strings, mappings and sequences.
+
+    UTF-8 cannot encode them, so one would fail the OTLP export of its whole batch.
+    Containers are copied, never changed.
+    """
+    if isinstance(node, str):
+        return _SURROGATE_RE.sub("\ufffd", node)
+    if isinstance(node, (bytes, bytearray)) or not isinstance(node, (Mapping, Sequence)):
+        return node
+    path = set() if path is None else path
+    if id(node) in path:
+        return node  # a cycle
+    path.add(id(node))
+    try:
+        if isinstance(node, Mapping):
+            return {
+                replace_surrogates(k, path): replace_surrogates(v, path) for k, v in node.items()
+            }
+        return [replace_surrogates(item, path) for item in node]
+    finally:
+        path.discard(id(node))
 
 
 def render_text(value: Any) -> str:
@@ -200,7 +228,7 @@ class _Scrubber:
     def text(self, value: str, opts: Optional[_PiiOpts] = None) -> str:
         """Mask emails and scrub URLs (credential query values, userinfo) in free text."""
         if not any(trigger in value for trigger in _SCRUB_TRIGGERS):
-            return value
+            return redact_bare_credentials(value)
         return _scrub_text(value, opts or self.text_opts)
 
     def leaves(self, node: Any) -> Any:

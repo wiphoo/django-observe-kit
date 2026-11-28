@@ -66,6 +66,7 @@ from ..pii_rules import (
     sanitize_query_params,
 )
 from ..pii_rules import _is_pair_list as _pii_is_pair_list
+from .scrub.bare_credentials import redact_bare_credentials
 from .scrub.constants import REDACTED
 from .scrub.decode import bounded_unquote as _bounded_unquote
 from .scrub.decode import decode_scan, still_encoded, unquote_n
@@ -2164,6 +2165,7 @@ def _scrub_text(text: str, opts: _PiiOpts, depth: int = 0) -> str:
     text = _scrub_hidden_encoded_urls(text, opts, depth, owned)
     text = _scrub_located_urls(text, opts, depth)
     text = _scrub_encoded_pair_queries(text, opts, depth)
+    text = redact_bare_credentials(text)
     return cast(str, _mask_emails(text))
 
 

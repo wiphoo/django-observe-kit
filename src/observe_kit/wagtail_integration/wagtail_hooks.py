@@ -10,7 +10,7 @@ from ..audit import audit
 from ..context import get_request_context
 from ..metrics import WAGTAIL_DELETED, WAGTAIL_PUBLISHED, WAGTAIL_UNPUBLISHED, guard_tenant_label
 from ..otel.config import enrich_span
-from ..otel.sanitize import record_context_exit_exception, sanitizing_spans, scrub_span_text
+from ..otel.sanitize import record_context_exit_exception, scrub_span_text
 
 logger = logging.getLogger(__name__)
 
@@ -24,18 +24,15 @@ if importlib.util.find_spec("wagtail"):
 
     def _with_span(name: str, func: Any) -> Any:
         def wrapper(page: Any, request: HttpRequest, **kwargs: Any) -> Any:
-            # Above NONE the SDK must not record exceptions itself: it would do so raw.
-            sdk_records = not sanitizing_spans()
+            # The SDK must not record exceptions itself: it would do so raw.
             with tracer.start_as_current_span(
-                scrub_span_text(name),
-                record_exception=sdk_records,
-                set_status_on_exception=sdk_records,
+                scrub_span_text(name), record_exception=False, set_status_on_exception=False
             ) as span:
                 try:
                     enrich_span(span)
                     return func(page, request, span=span, **kwargs)
                 except Exception as exc:
-                    if not sdk_records and span.is_recording():
+                    if span.is_recording():
                         record_context_exit_exception(span, exc)
                     raise
 

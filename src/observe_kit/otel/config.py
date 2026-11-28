@@ -3,6 +3,7 @@ from __future__ import annotations
 import contextlib
 import copy
 import logging
+import threading
 from collections.abc import Mapping, Sequence
 from typing import Any, Dict, Optional
 from urllib.parse import urlparse, urlunparse
@@ -21,7 +22,13 @@ from opentelemetry.sdk.trace.sampling import ALWAYS_ON, ParentBased, TraceIdRati
 from opentelemetry.trace import Span
 
 from ..context import get_request_context
-from ..log_sanitize import LOG_RECORD_CORE_FIELDS, redacted_record, sanitize_record, sanitizing
+from ..log_sanitize import (
+    LOG_RECORD_CORE_FIELDS,
+    redacted_record,
+    replace_surrogates,
+    sanitize_record,
+    sanitizing,
+)
 from .sanitize import scrub_span_value
 
 logger = logging.getLogger(__name__)
@@ -39,6 +46,8 @@ except ImportError:
     _SUPPRESS_KEY = None
 # Fallback without the key: the loggers the OTLP exporters and their transports use.
 _EXPORT_PATH_LOGGERS = frozenset({"opentelemetry", "urllib3", "requests", "grpc"})
+# The thread ``sentry-sdk`` sends its envelopes on.
+_SENTRY_SENDER_THREAD = "sentry-sdk.BackgroundWorker"
 
 
 class ConfigurationError(ValueError):
@@ -96,6 +105,15 @@ def _is_from_export(record: logging.LogRecord) -> bool:
     return bool(get_value(_SUPPRESS_KEY))
 
 
+def _is_from_sentry_send(record: logging.LogRecord) -> bool:
+    """Whether the record was logged while Sentry sent data, such as ``urllib3`` lines.
+
+    A failed export is a Sentry event, so exporting what sending it logs, and failing
+    again, would loop forever.
+    """
+    return (record.threadName or threading.current_thread().name) == _SENTRY_SENDER_THREAD
+
+
 class _SafeOTelLogHandler(LoggingHandler):
     """LoggingHandler that sanitizes records and coerces extras into OTEL-safe values.
 
@@ -103,12 +121,14 @@ class _SafeOTelLogHandler(LoggingHandler):
     receive the original, unmodified record. The copy is sanitized at the ``logs``
     PII level (see :mod:`observe_kit.log_sanitize`).
 
-    Records logged while telemetry is being exported are not exported; other
-    handlers still receive them.
+    Lone surrogate characters in the exported record become U+FFFD.
+
+    Records logged while telemetry is being exported, or on the thread Sentry sends
+    from, are not exported; other handlers still receive them.
     """
 
     def emit(self, record: logging.LogRecord) -> None:
-        if _is_from_export(record):
+        if _is_from_export(record) or _is_from_sentry_send(record):
             return
         if not sanitizing():
             self._emit_coerced(record)
@@ -123,7 +143,7 @@ class _SafeOTelLogHandler(LoggingHandler):
         except Exception:  # noqa: BLE001 - never raise into the caller's log call
             # ``handleError`` would print the raw record, so send a placeholder or nothing.
             with contextlib.suppress(Exception):
-                super().emit(redacted_record(record))
+                self._emit_coerced(redacted_record(record))
 
     def _emit_coerced(self, record: logging.LogRecord) -> None:
         record = copy.copy(record)
@@ -132,7 +152,19 @@ class _SafeOTelLogHandler(LoggingHandler):
                 continue
             if not _is_otel_log_attribute_value(value):
                 setattr(record, key, repr(value))
+        # Make the body here what the SDK would make it, to replace surrogates in it.
+        scalar_or_container = (type(None), bool, bytes, int, float, str, Sequence, Mapping)
+        if record.args or not isinstance(record.msg, scalar_or_container):
+            record.msg, record.args = record.getMessage(), None
+        record.msg = replace_surrogates(record.msg)
+        record.name = replace_surrogates(record.name)
+        record.levelname = replace_surrogates(record.levelname)
         super().emit(record)
+
+    @staticmethod
+    def _get_attributes(record: logging.LogRecord) -> Any:
+        # Private SDK hook: the only place that also sees what it takes from ``exc_info``.
+        return replace_surrogates(LoggingHandler._get_attributes(record))
 
     def flush(self) -> None:
         """Do nothing; export is left to the LoggerProvider.

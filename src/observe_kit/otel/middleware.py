@@ -19,7 +19,6 @@ from .config import SpanNamer, enrich_span
 from .sanitize import (
     record_context_exit_exception,
     record_span_exception,
-    sanitizing_spans,
     scrub_span_text,
     scrub_span_value,
 )
@@ -211,14 +210,13 @@ class TraceContextMiddleware(MiddlewareMixin):
             span_name = f"{request.method} {route}"
 
             # Use SpanKind.SERVER for incoming HTTP requests (per semantic conventions)
-            # Above NONE the SDK must not record exceptions itself: it would do so raw.
-            sdk_records = not sanitizing_spans()
+            # The SDK must not record exceptions itself: it would do so raw.
             span_context_manager = tracer.start_as_current_span(
                 scrub_span_text(span_name),
                 context=parent_context,
                 kind=SpanKind.SERVER,
-                record_exception=sdk_records,
-                set_status_on_exception=sdk_records,
+                record_exception=False,
+                set_status_on_exception=False,
             )
             span = span_context_manager.__enter__()
 
@@ -273,7 +271,7 @@ class TraceContextMiddleware(MiddlewareMixin):
         except Exception as e:
             if span_context_manager is not None:
                 try:
-                    if span is not None and sanitizing_spans() and span.is_recording():
+                    if span is not None and span.is_recording():
                         record_context_exit_exception(span, e)
                 except Exception:
                     logger.debug("Failed to record trace span setup error", exc_info=True)
@@ -296,11 +294,7 @@ class TraceContextMiddleware(MiddlewareMixin):
         span = getattr(request, "_observe_kit_span", None)
         if not span:
             return
-        if sanitizing_spans():
-            message = record_span_exception(span, exception)
-        else:
-            span.record_exception(exception)
-            message = str(exception)
+        message = record_span_exception(span, exception)
         span.set_status(Status(StatusCode.ERROR, message))
 
     def process_response(self, request: "HttpRequest", response: "HttpResponse") -> "HttpResponse":
