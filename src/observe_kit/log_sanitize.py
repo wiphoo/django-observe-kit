@@ -66,26 +66,43 @@ _state = threading.local()
 _SURROGATE_RE = re.compile("[\ud800-\udfff]")
 
 
-def replace_surrogates(node: Any, path: Optional[set[int]] = None) -> Any:
+def replace_surrogates(node: Any) -> Any:
     """``node`` with lone surrogates as U+FFFD, in strings, mappings and sequences.
 
     UTF-8 cannot encode them, so one would fail the OTLP export of its whole batch.
-    Containers are copied, never changed.
+    Containers are copied, never changed. Mapping keys become strings, as the OTLP
+    encoder sends them: a copied tuple key would be an unhashable list. Keys that
+    then collide are numbered, so no entry is lost.
+
+    Never raises: a value it cannot walk (such as extremely deep nesting) is
+    returned unchanged. This also runs at ``NONE``, inside the caller's log call.
     """
+    try:
+        return _replace_surrogates(node, set())
+    except Exception:  # noqa: BLE001 - the cleaning must not break the application
+        return node
+
+
+def _replace_surrogates(node: Any, path: set[int]) -> Any:
     if isinstance(node, str):
         return _SURROGATE_RE.sub("\ufffd", node)
     if isinstance(node, (bytes, bytearray)) or not isinstance(node, (Mapping, Sequence)):
         return node
-    path = set() if path is None else path
     if id(node) in path:
         return node  # a cycle
     path.add(id(node))
     try:
-        if isinstance(node, Mapping):
-            return {
-                replace_surrogates(k, path): replace_surrogates(v, path) for k, v in node.items()
-            }
-        return [replace_surrogates(item, path) for item in node]
+        if not isinstance(node, Mapping):
+            return [_replace_surrogates(item, path) for item in node]
+        result: Dict[str, Any] = {}
+        suffixes: Dict[str, int] = {}
+        for key, value in node.items():
+            try:
+                name = _SURROGATE_RE.sub("\ufffd", str(key))
+            except Exception:  # noqa: BLE001 - a broken __str__ must not lose the record
+                name = BODY_REDACTED
+            result[_dedupe_masked_key(result, name, suffixes)] = _replace_surrogates(value, path)
+        return result
     finally:
         path.discard(id(node))
 

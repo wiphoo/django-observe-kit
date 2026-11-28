@@ -118,7 +118,7 @@ Each output works on a copy. The record, your `extra` objects and your arguments
 - **Format changes:** the message is formatted before sanitizing, so the sanitized record has no `args`. In OpenTelemetry export, `exc_info` is replaced by sanitized `exception.type`, `exception.message` and `exception.stacktrace` attributes. `bytes` are written as text, and a rewritten URL query is re-encoded.
 - **Failures:** a record that cannot be sanitized (for example a bad format string) is replaced by `[Filtered] observe_kit: log record could not be sanitized` with only the logger, level and source location. Its `extra` and request fields, such as `trace_id`, are not written.
 
-In OpenTelemetry export, lone surrogate characters become U+FFFD at every level, including `NONE`: one in a message or `%` argument would fail the export of its whole batch. The console output writes them as JSON escapes.
+In OpenTelemetry export, lone surrogate characters become U+FFFD at every level, including `NONE`: one in a message or `%` argument would fail the export of its whole batch. The console output writes them as JSON escapes. To do this, dict keys in an exported dict message are written as strings (colliding keys are numbered). A value this cannot walk, such as extremely deep nesting, is left unchanged.
 
 `PII_LEVELS["logs"] = "NONE"` turns this off for these two outputs (not for [Sentry](#log-data-in-sentry) or the surrogate replacement). Read the [limits](#log-records) before relying on it.
 

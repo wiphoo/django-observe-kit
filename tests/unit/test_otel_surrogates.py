@@ -53,7 +53,9 @@ class _Unprintable:
         return f"repr {BAD}"
 
 
-def _export(*calls: Any, name: str = "surrogate-test") -> tuple[list[Any], list[logging.LogRecord]]:
+def _export(
+    *calls: Any, name: str = "surrogate-test", encode: bool = True
+) -> tuple[list[Any], list[logging.LogRecord]]:
     """Log through the real handler; return the exported records and what others got."""
     exporter = LogExporter()
     provider = LoggerProvider(shutdown_on_exit=False)
@@ -71,7 +73,8 @@ def _export(*calls: Any, name: str = "surrogate-test") -> tuple[list[Any], list[
     finally:
         log.handlers = []
     batch = exporter.get_finished_logs()
-    encode_logs(batch).SerializeToString()  # what the OTLP exporter does with a batch
+    if encode:
+        encode_logs(batch).SerializeToString()  # what the OTLP exporter does with a batch
     return [item.log_record for item in batch], seen
 
 
@@ -162,3 +165,67 @@ def test_surrogates_in_observe_kit_span_data_are_replaced(monkeypatch: pytest.Mo
     # An encoder drops an attribute it cannot encode: none may be missing.
     exported = payload.resource_spans[0].scope_spans[0].spans[0].attributes
     assert {a.key for a in exported} == set(request_span.attributes)
+
+
+class _SurrogateStr:
+    def __str__(self) -> str:
+        return f"key {BAD}"
+
+
+class _Broken:
+    def __str__(self) -> str:
+        raise RuntimeError("broken __str__")
+
+    __repr__ = __str__
+
+
+@pytest.mark.parametrize(
+    "message",
+    [
+        {("x", "y"): "value"},
+        {"a": [{(("x",), "y"): "value"}]},
+        {(BAD,): "value"},
+        {frozenset({("x", BAD)}): "value"},
+        {_SurrogateStr(): "value"},
+        {_Broken(): "value"},
+    ],
+    ids=["tuple", "nested-tuple", "surrogate-tuple", "frozenset", "object-str", "broken-str"],
+)
+def test_any_dict_key_is_exported_without_raising(message: Any, level: str) -> None:
+    (record, good), _ = _export(lambda log: log.info(message), lambda log: log.info("neighbour"))
+
+    # Above NONE the field rules redact the whole entry of a key that cannot be printed.
+    redacted = level == "BASIC" and any(isinstance(key, _Broken) for key in message)
+    assert ("[Filtered]" if redacted else "value") in str(record.body)
+    assert good.body == "neighbour"
+
+
+@pytest.mark.parametrize(
+    "message",
+    [{BAD: 1, "\ud801": 2, FFFD: 3}, {1: 1, "1": 2, "other": 3}],
+    ids=["equal-after-replacement", "equal-as-text"],
+)
+def test_keys_that_become_equal_keep_every_entry(message: Any) -> None:
+    (record,), _ = _export(lambda log: log.info(message))
+
+    assert sorted(record.body.values()) == [1, 2, 3]
+
+
+def _deep() -> list[Any]:
+    node: list[Any] = []
+    for _ in range(5000):
+        node = [node]
+    return node
+
+
+@pytest.mark.parametrize(
+    "call",
+    [lambda log: log.info(_deep()), lambda log: log.info(memoryview(bytes(4)).cast("B", [2, 2]))],
+    ids=["too-deep", "2d-memoryview"],
+)
+def test_a_value_that_cannot_be_walked_never_raises_into_the_caller(call: Any) -> None:
+    # Neither raised before surrogate replacement. Protobuf cannot encode them (nor
+    # could it before), so only the caller and the next record are checked.
+    exported, _ = _export(call, lambda log: log.info("neighbour"), encode=False)
+
+    assert exported[-1].body == "neighbour"
