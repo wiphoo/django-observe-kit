@@ -44,7 +44,7 @@ When `INSTALLED_APPS` includes `observe_kit`, `ObserveKitConfig.ready()` auto-ca
 |---|---|---|---|---|
 | `LOG_LEVEL` | `str` | `"INFO"` | `LOG_LEVEL` | Python logging level. Uppercased automatically. |
 
-In production, do not use `DEBUG` together with OpenTelemetry log export: with a reachable collector, exporting creates `urllib3` debug records that are exported in turn, so output continues even when the app is idle.
+The OpenTelemetry log handler does not export records logged while telemetry is being exported (such as `urllib3` request lines and exporter errors), which prevents an export loop at `DEBUG`. See [log record sanitization](pii.md#log-record-sanitization-logs-sink) for what else this skips.
 
 ### Sentry
 
@@ -79,7 +79,7 @@ See [`docs/pii.md`](pii.md) for the level/sink action matrix.
 | `TRUST_INCOMING_TRACE_CONTEXT` | `bool` | `False` | `OBSERVE_KIT_TRUST_INCOMING_TRACE_CONTEXT` | Honour incoming W3C `traceparent` / `tracestate` headers. When off, they are ignored whatever `TRUSTED_TRACE_SOURCES` says. Turn it on only if callers can be trusted. As a string, `true`, `1`, `yes`, `y`, `on` and `t` are true; anything unrecognised is false. |
 | `TRUSTED_TRACE_SOURCES` | `list[str]` | `[]` | `OBSERVE_KIT_TRUSTED_TRACE_SOURCES` (comma-separated) | Only **narrows** `TRUST_INCOMING_TRACE_CONTEXT`: when not empty, headers are honoured only if the client IP (resolved with `TRUSTED_PROXIES`) matches one of these IPs or CIDR ranges. Empty means every source. Malformed entries are ignored. |
 
-Without `request.tenant.id` or a trusted `X-Tenant-ID`, the tenant ID is the first label of the host name, if the host has three or more dot-separated labels, that label is not `www` or `localhost`, and the host is not an IP address. Its case is kept and neither pattern nor length is checked (`AuditLog.tenant_id` is declared with a maximum of 128). The client controls the host within `ALLOWED_HOSTS`, so do not use this tenant ID for authorization.
+Without `request.tenant.id` or a trusted `X-Tenant-ID`, the tenant ID is the first label of the host name, if the host has three or more dot-separated labels, that label is not `www` or `localhost`, and the host is not an IP address. Its case is kept. The label must match `[A-Za-z0-9._:-]{1,128}`, otherwise the host gives no tenant (it is not truncated). `request.tenant.id` is not checked (`AuditLog.tenant_id` is declared with a maximum of 128). The client controls the host within `ALLOWED_HOSTS`, so do not use this tenant ID for authorization.
 
 > **Warning:** with `["*"]` the proxy hop count is unknown, so the nearest (rightmost) `X-Forwarded-For` entry is returned. This is only safe when the app is reachable exclusively through your proxy. List your proxies explicitly to resolve the real client IP across multiple hops.
 

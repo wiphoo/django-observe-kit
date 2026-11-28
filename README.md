@@ -13,15 +13,19 @@ Drop-in observability toolkit for Django/DRF/Wagtail: request context, structure
 
 PII scrubbing is a safety net, not a guarantee. Keep secrets and personal data out of what you log or send. In particular:
 
-- **Log records are only partly cleaned.** On the outputs Observe Kit configures (its JSON console output and its OpenTelemetry log handler), listed field names are dropped, masked or redacted, emails are masked and URL credentials are scrubbed. Other free text is written as given: `password=hunter2` in a sentence, bare tokens, phone numbers, names, positional arguments such as `"password %s"`, and names not on the list such as `client_secret`.
+- **Log records are only partly cleaned.** On the outputs Observe Kit configures (its JSON console output and its OpenTelemetry log handler), listed field names are dropped, masked or redacted, emails are masked and URL credentials are scrubbed. Other free text is written as given: `password=hunter2` in a sentence, bare tokens, phone numbers, names, positional arguments such as `"password %s"`, exception objects such as `ValueError({"password": ...})`, and names not on the list such as `client_secret`, or `csrftoken` and `sessionid` nested in your data.
 - **Other handlers get the original record.** This includes your own handlers and Django's `django` and `django.server` handlers.
 - **Do not log `request.META` or large or sensitive objects.** Only some `META` entries are treated, and under `runserver` it also holds the process environment. Sequences are opened, so logging a Django paginator `Page` runs its query (and in `extra`, writes every row).
 - **Sanitizing costs CPU.** In our microbenchmarks a record took roughly 5 to 11 times the CPU time of unsanitized JSON console output, and each output pays it again. There is no limit on the total text size.
 - **The audit log redacts only some credential names.** `audit()` stores values under names such as `password` and `token` as `[Filtered]`, but other names such as `client_secret` or `csrfmiddlewaretoken`, and credentials inside strings (including a URL query in a header value such as `Referer`), are stored as given.
 - **Sentry scrubbing has gaps**, including attachments, phone numbers and bare `token=...` in free text, and parameter names such as `client_secret` or `csrfmiddlewaretoken`. Source code lines around each stack frame are sent. Cron check-ins (`sentry_sdk.monitor`) are still sent.
-- **Clean console logs do not mean clean Sentry breadcrumbs.** The SDK's logging integration records the original log call, not the sanitized output. In our tests, values that were absent from the console reached Sentry: headers and cookies from `request.META` passed in `extra` or from a formatted header dump, a nested password in an `extra` dict, and a `QueryDict` value.
+- **Sentry data made from log records gets the log rules, with their gaps.** After `init_sentry()` (unless the Sentry level is `NONE`), breadcrumbs and events the SDK builds from log calls are cleaned much like the console output, so the log gaps above apply to them too, and a top-level `bytes` key (`extra={b"password": ...}`) reaches Sentry as is.
+- **Do not rely on `repr()` to hide a secret.** Objects in `extra` or in log arguments can reach Sentry as their `str()`, and dataclasses are expanded field by field. A value hidden only by a custom `__repr__` (while `__str__` or a dataclass field shows it) or by `__sentry_repr__` can be sent: even when the message shows the masked `repr`, the event's log parameters can carry the value.
+- **Other Sentry data gets no log cleaning:** `sentry_sdk.add_breadcrumb`, `set_extra` and `capture_message` data go through the Sentry scrubbing only. If your app calls `sentry_sdk.init()` itself, none of Observe Kit's cleaning applies.
+- **Sentry cleaning runs inside your log calls.** It is synchronous, runs for every log record the SDK captures (by default `INFO` and above, as breadcrumbs), and happens before the SDK truncates anything. In our test a 1 MB string full of URLs took about 2 to 4 seconds, and 4 MB about 7 seconds. Objects in `extra` are rendered at the log call: a lazy `QuerySet` there runs its query, and rows can be sent.
 - **Stack-frame local variables are not sent by default.** If you turn them on with `init_sentry(..., include_local_variables=True)`, values such as names, `client_secret`, and `password` / `token` keys nested inside a local are sent as is. If your app calls `sentry_sdk.init()` itself after `init_sentry()`, that client replaces it: Observe Kit's scrubbing is gone and the SDK's defaults apply, which send local variables.
 - **Trace spans are only partly cleaned.** On the spans Observe Kit writes, emails are masked and credential query values in URLs and paths are redacted. Among what is exported as is: tokens in path segments (`/reset/<token>/`), `token=...` and `?token=...` in text with no URL or path before it, secrets written as literals in source lines that appear in exception stack traces, and the spans, attributes and events your own code creates (including exceptions the OpenTelemetry SDK records on your child spans).
+- **Tokens in URL paths go further than spans.** They also appear in the `request_complete` and `django.request` logs and, in Sentry, in `request.url`, the `http.path` tag and, for a URL that matches no route, the transaction name.
 
 Read all [known limitations](https://github.com/wiphoo/django-observe-kit/blob/main/docs/pii.md#known-limitations) before relying on it.
 
@@ -79,7 +83,7 @@ OBSERVE_KIT = {
 }
 ```
 
-With `OBSERVE_KIT` set, logging, tracing and Sentry are initialised at startup. Sentry starts when the `SENTRY_DSN` environment variable (or setting) is present. If no collector is listening at `OTEL_ENDPOINT`, the exporter logs connection errors and commands take a few extra seconds to exit; remove `SERVICE_NAME` to run without tracing, and make sure `OTEL_SERVICE_NAME` is not set.
+With `OBSERVE_KIT` set, logging, tracing and Sentry are initialised at startup. Sentry starts when the `SENTRY_DSN` environment variable (or setting) is present. If no collector is reachable at `OTEL_ENDPOINT`, the exporter logs errors and commands such as `check` and `migrate` are slow to exit (in our tests with default settings each took about 7 to 11 seconds in total, against under 1 second without tracing, and it can be longer); remove `SERVICE_NAME` to run without tracing, and make sure `OTEL_SERVICE_NAME` is not set.
 
 **2. Metrics URL.** Include `observe_kit.urls`, which serves `/metrics`:
 
@@ -109,8 +113,6 @@ curl -H "Authorization: Bearer change-me" http://127.0.0.1:8000/metrics
 ```
 
 The server prints a JSON `request_complete` log line for the request. Its `tenant_id` is `null`, because an IP-address host never gives a [tenant](#tenant-ids).
-
-> **In production, do not use log level `DEBUG` with OpenTelemetry log export.** In our test with a reachable collector, exporting produced `urllib3` debug records, which were exported in turn, so output and exports continued at a steady rate in an idle process. The default level is `INFO`.
 
 ### Manual initialisation
 
@@ -145,6 +147,7 @@ INSTALLED_APPS += ["mysite"]
 For the log handler that `init_tracing()` adds, **`handler.flush()`, `logging.shutdown()` and `logging.config.dictConfig()` do not export queued records.** (Flushing there could keep a process from ever exiting.)
 
 - Queued records are still exported periodically.
+- Records logged while telemetry is being exported (such as `urllib3` request lines and exporter errors) are not sent through this handler, which prevents an export loop; your other handlers still receive them. This also skips anything else logged on the exporting thread during that call, for example by a `requests` hook.
 - A `LoggerProvider` with `shutdown_on_exit=True` (the default, including the one `init_tracing()` creates) also exports them at a normal exit. With an unreachable collector, exit can take about `OTEL_EXPORTER_OTLP_TIMEOUT` (default 10 seconds) or longer. That **may exceed a 10-second container stop timeout**, so that the process is killed before it finishes: lower `OTEL_EXPORTER_OTLP_TIMEOUT` or allow more time to stop.
 - A process that ends without running `atexit` handlers **loses its queued records**, for example a `multiprocessing` fork child (which leaves through `os._exit`) or a process killed by an unhandled `SIGTERM`.
 
@@ -154,9 +157,9 @@ Observe Kit attaches a tenant ID to logs, spans, metric labels and audit rows. I
 
 - only if the host has three or more dot-separated labels (`acme.example.com` gives `acme`, but `example.co.uk` also gives `example`) and that label is not `www` or `localhost`;
 - never from an IP-address host;
-- with its case kept, and with no pattern or length check.
+- with its case kept, and only if the label matches `[A-Za-z0-9._:-]{1,128}`; otherwise the host gives no tenant (the label is not truncated).
 
-The host is **controlled by the client** (within what `ALLOWED_HOSTS` allows), so **do not use this tenant ID for authorization**. A host-derived tenant can be longer than the declared maximum of `AuditLog.tenant_id`, 128 characters.
+The host is **controlled by the client** (within what `ALLOWED_HOSTS` allows), so **do not use this tenant ID for authorization**. `request.tenant.id` is not checked, so it can be longer than the declared maximum of `AuditLog.tenant_id`, 128 characters.
 
 ## Optional integrations
 
@@ -179,7 +182,23 @@ REST_FRAMEWORK = {"EXCEPTION_HANDLER": "observe_kit.drf.observed_exception_handl
 INSTALLED_APPS += ["observe_kit.audit"]
 ```
 
-Audit rows are protected only against [ordinary ORM calls](https://github.com/wiphoo/django-observe-kit/blob/main/docs/pii.md#audit-sink). Logins and logouts are then recorded, and you can record your own events with `from observe_kit.audit import audit`.
+Logins and logouts are then recorded. Record your own events with `audit()`. Its first positional argument is the **actor** (a saved user, or `None`), not the action:
+
+```python
+from observe_kit.audit import audit
+
+
+def approve_invoice(request, invoice):
+    audit(
+        request.user,  # actor: must be logged in; pass None for an anonymous request
+        "invoice.approve",
+        obj=invoice,
+        extra={"reason": "monthly close"},
+        request=request,
+    )
+```
+
+Audit rows are protected only against [ordinary ORM calls](https://github.com/wiphoo/django-observe-kit/blob/main/docs/pii.md#audit-sink).
 
 **Wagtail.** In an existing Wagtail project with the audit log enabled, add `"observe_kit.wagtail_integration"` to `INSTALLED_APPS` to audit and count page publish, unpublish and delete.
 

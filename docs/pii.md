@@ -26,7 +26,7 @@ Levels are case-insensitive in `OBSERVE_KIT` (e.g. `"basic"` works), but stored 
 |---|---|---|
 | `logs` | [Log records](#log-record-sanitization-logs-sink) on the outputs Observe Kit configures, and the headers and query params that `RequestContextMiddleware` stores in the request context. | `BASIC` |
 | `otel` | The [spans Observe Kit writes](#span-sanitization-otel-sink): names, string attributes, exception events and status descriptions. | `BASIC` |
-| `sentry` | `before_send` scrubbing of Sentry events: request headers, `query_string` + `request.url` query, parsed body (`data`), the `user` object, application `extra`, and breadcrumb `data` (honouring `EXTRA_*` fields). `request.cookies` is redacted wholesale. At `SENSITIVE`, the client IP (`request.env.REMOTE_ADDR`, `user.ip_address`) is hashed. | `BASIC` |
+| `sentry` | The [log data](#log-data-in-sentry) Sentry builds from log records, and `before_send` scrubbing of Sentry events: request headers, `query_string` + `request.url` query, parsed body (`data`), the `user` object, application `extra`, and breadcrumb `data` (honouring `EXTRA_*` fields). `request.cookies` is redacted wholesale. At `SENSITIVE`, the client IP (`request.env.REMOTE_ADDR`, `user.ip_address`) is hashed. | `BASIC` |
 | `audit` | `AuditLog` payload sanitization, including [credential redaction](#credential-redaction-otel-sentry-and-audit-sinks). | `BASIC` |
 
 A custom `before_send` passed to `init_sentry()` does not replace this scrubbing. It runs first and receives the unscrubbed event; whatever it returns is then scrubbed, so don't call `scrub_event()` inside it (hashed fields would be hashed twice). Returning `None` drops the event, as does an exception in the hook or the scrubber.
@@ -81,7 +81,7 @@ At any level above `NONE`, the `otel` and `sentry` sinks redact the values of cr
 - **`sentry` request bodies** (`request.data` as a parsed dict or pair list, or a JSON string, nested at any depth) replace the value with `[Filtered]`, but only for the unambiguous subset `BODY_SECRET_KEYS`: the list above **without** `code`, `key`, `session` and `sig`, which are usually ordinary data in a body. A URL-encoded string body is treated as a query and uses the full list.
 - **`audit`** applies the same `BODY_SECRET_KEYS` subset to the `extra`, `before` and `after` payloads of `audit()`. A value under a listed name is stored as `[Filtered]`, whatever its type (a whole nested structure included), at any depth in dicts, lists, tuples and `[key, value]` pair lists. Names are matched exactly but case-insensitively; empty strings and `None` are kept. It does not look inside string values.
 - **Not covered in Sentry events:** dict keys in `extra`, `contexts`, `user`, `tags` and other non-request data (URLs stored there are still scrubbed), and bare `token=...` prose that is not part of a URL. Add `EXTRA_MASK_FIELDS` / `EXTRA_DROP_HEADERS` rules for those. The Sentry SDK's own `EventScrubber` separately filters some of these keys.
-- **Operator rules win in `sentry`, `audit` and most `otel` span text.** If an `EXTRA_DROP_HEADERS`, `EXTRA_MASK_FIELDS` or active (`SENSITIVE` only) `EXTRA_HASH_FIELDS` rule matches the key, that rule is applied instead. Both can be weaker than the redaction: a mask keeps the first two characters, and a hash can be guessed. In the `otel` attribute `http.target`, names on the list stay `REDACTED` whatever the mask or hash rules say, and `EXTRA_DROP_HEADERS` extends the list. That does **not** hold for URL queries elsewhere in span text (such as exception messages and stack traces): there an `EXTRA_MASK_FIELDS` rule, or at `SENSITIVE` an `EXTRA_HASH_FIELDS` rule, for a listed name replaces `REDACTED`.
+- **Operator rules win in `sentry`, `audit` and most `otel` span text.** If an `EXTRA_DROP_HEADERS`, `EXTRA_MASK_FIELDS` or active (`SENSITIVE` only) `EXTRA_HASH_FIELDS` rule matches the key, that rule is applied instead. Both can be weaker than the redaction: a mask keeps the first two characters, and a hash can be guessed. In the `otel` attribute `http.target`, names on the list stay `REDACTED` whatever the mask or hash rules say, and `EXTRA_DROP_HEADERS` extends the list. That does **not** hold for URL queries elsewhere in span text (such as exception messages and stack traces), or in the free text of [log records](#log-record-sanitization-logs-sink): there an `EXTRA_MASK_FIELDS` rule (also at `BASIC`), or at `SENSITIVE` an `EXTRA_HASH_FIELDS` rule, for a listed name replaces `REDACTED`. For example, with `EXTRA_MASK_FIELDS=["password"]` the console writes `?password=ab%2A%2A%2A`, which keeps the first two characters.
 - At `NONE` Observe Kit redacts nothing, and `EXTRA_*` rules do not apply either.
 - [Log records](#log-record-sanitization-logs-sink) use both lists in their own way. The headers and query params kept in the request context get **no credential redaction**.
 
@@ -111,7 +111,30 @@ Each output works on a copy. The record, your `extra` objects and your arguments
 - **Format changes:** the message is formatted before sanitizing, so the sanitized record has no `args`. In OpenTelemetry export, `exc_info` is replaced by sanitized `exception.type`, `exception.message` and `exception.stacktrace` attributes. `bytes` are written as text, and a rewritten URL query is re-encoded.
 - **Failures:** a record that cannot be sanitized (for example a bad format string) is replaced by `[Filtered] observe_kit: log record could not be sanitized` with only the logger, level and source location. Its `extra` and request fields, such as `trace_id`, are not written.
 
-`PII_LEVELS["logs"] = "NONE"` turns this off. Read the [limits](#log-records) before relying on it.
+`PII_LEVELS["logs"] = "NONE"` turns this off for these two outputs (not for [Sentry](#log-data-in-sentry)). Read the [limits](#log-records) before relying on it.
+
+The OpenTelemetry log handler also skips records logged while the SDK is calling an exporter (HTTP or gRPC, logs or traces), such as `urllib3` request lines and exporter errors; exporting them caused an endless export loop. Other handlers still receive them. The cost: anything else logged on the exporting thread during that call (for example by a custom exporter or a `requests` hook), or while other code has set OpenTelemetry's instrumentation-suppression flag, is not exported through this handler either. This relies on a private OpenTelemetry context key; if it cannot be imported, the handler skips every record from the `opentelemetry`, `urllib3`, `requests` and `grpc` loggers instead.
+
+## Log data in Sentry
+
+The Sentry SDK builds breadcrumbs and events from the **original** log record, not from your console output. Unless the Sentry level is `NONE`, the client set up by `init_sentry()` applies the log record rules to them before the Sentry scrubbing:
+
+- **What:** breadcrumb `message` and `data`, and a log event's `logentry` and `extra`.
+- **Level:** the stricter of the `logs` and `sentry` levels. `logs: NONE` leaves the console raw but not Sentry. `sentry: NONE` is a full opt-out: log data is sent raw.
+- **`before_send`** sees this data already cleaned; `hint["log_record"]` is still the original record.
+- **Grouping:** `logentry.message` stays the `%` template. `logentry.params` is left out when cleaning is seen to change the message or an argument.
+- If cleaning a breadcrumb or event raises an error, it is dropped rather than sent raw.
+
+Limits:
+
+- **The [log record gaps](#log-records) apply here too.**
+- **A custom `repr` does not hide a value.** Objects in `extra` and in log arguments are rendered with `str()`, and dataclasses are expanded field by field (except `field(repr=False)`). A custom `__repr__` that hides a value, with a `__str__` or dataclass fields that show it, is not honoured, and neither is `__sentry_repr__`. In our tests the console and OpenTelemetry output showed such objects in `extra` the same way; for an argument formatted with `%r` or `%s` on a dataclass, the message showed the masked `repr` but `logentry.params` carried the hidden value (also for `%r` on an object whose `__str__` shows it). **Do not rely on `repr` to hide secrets.**
+- **A top-level `bytes` key** (`extra={b"password": "..."}`) reaches Sentry with its value.
+- **It runs synchronously inside the log call**, for every record the SDK captures (by default `INFO` and above, as breadcrumbs, whether or not an event is ever sent), **before** any SDK truncation. In a test on one developer machine, a 1 MB string full of URLs took about 2 to 4 seconds and 4 MB about 7 seconds. Do not log large or user-controlled bulk data.
+- **Objects are rendered at the log call.** A lazy `QuerySet` in `extra` runs its query then, and the rows in its `repr` can be sent.
+- **Only log records are cleaned this way.** `sentry_sdk.add_breadcrumb`, `set_extra`, `capture_message` and other data not built from a log record get the Sentry scrubbing only. If your app calls `sentry_sdk.init()` itself, none of it applies.
+- **SDK debug output:** with the SDK's debug option on (for example `SENTRY_DEBUG=true`), a breadcrumb that is dropped here is printed **raw** to local stderr by the SDK. We reproduced this by forcing the cleaning to fail.
+- **Hashes can reach Sentry from the `logs` level.** With `logs: SENSITIVE` and `sentry: BASIC`, log data is hashed at the stricter level. The empty-salt warning of `init_sentry()` looks only at the Sentry level, so it does not fire for this combination: with an empty `PII_HASH_SALT` the hashes are unsalted. (With the `OBSERVE_KIT` setting, startup warns about an empty salt regardless.) Set a salt.
 
 ## Sentry metrics and logs are disabled
 
@@ -191,7 +214,7 @@ Scrubbing works on field names and recognisable patterns. Treat it as a safety n
 
 ### Tracing
 
-- **Tokens in path segments**, such as `/reset/<token>/`, are exported as is.
+- **Tokens in path segments**, such as `/reset/<token>/`, are exported as is. They are not only on spans: they also appear in the `request_complete` and `django.request` logs and, in Sentry, in `request.url`, the `http.path` tag and, for a URL that matches no route, the transaction name (for a matched route the transaction name is the route pattern).
 - **`token=...` or `?token=...` in free text** that is not attached to a URL or path (for example in an exception message) is not redacted. Neither are other free-text secrets and personal data (names, phone numbers, bare tokens) or unlisted query names such as `client_secret`.
 - **Source lines in stack traces.** `exception.stacktrace` includes lines of source code, so a secret written there as a literal is exported unless it matches a pattern that is redacted.
 - **Your own telemetry** is not sanitized: spans, attributes and events your code creates, including those you add to the current request span. When an exception leaves one of your own child spans, the OpenTelemetry SDK records it there **unsanitized** by default. Observe Kit does not sanitize spans from other instrumentation either.
@@ -203,8 +226,8 @@ Scrubbing works on field names and recognisable patterns. Treat it as a safety n
 
 - **Source code lines** around each stack frame are sent, so a secret written as a literal in source can reach Sentry.
 - **Stack-frame local variables** are not sent by default (`init_sentry(include_local_variables=False)`; the `OBSERVE_KIT["SENTRY_DSN"]` auto-initialisation has no setting to turn them on). To send them, call `init_sentry(..., include_local_variables=True)` yourself, and leave the DSN out of `OBSERVE_KIT` and the `SENTRY_DSN` environment variable. The usual scrubbing then applies but **misses a lot**: for example names, a phone number in a variable not named `phone`, `client_secret`, and `password` / `token` keys nested inside a local are sent as is.
-- **Breadcrumbs from logging are not log-sanitized.** The SDK's logging integration captures the original record, so [log record sanitization](#log-record-sanitization-logs-sink) does not apply to breadcrumbs, which get the Sentry scrubbing only: **clean console logs do not mean clean breadcrumbs**. In tests where the console output did not contain the value, Sentry still received `Authorization` and cookie values (from `request.META` header entries passed in `extra`, and from request headers passed as a log argument), a nested `password` in an `extra` dict, and a password in a `QueryDict` passed in `extra`.
-- **`csrfmiddlewaretoken`** is not on the credential list, so a submitted form's CSRF token is sent in the request body. The log and audit sinks keep it too.
+- **Log data** is cleaned with the log record rules and has their gaps, plus those listed under [log data in Sentry](#log-data-in-sentry): custom `repr`, top-level `bytes` keys, data not built from a log record, your own `sentry_sdk.init()`, and SDK debug output.
+- **`csrfmiddlewaretoken`** is not on the credential list, so a submitted form's CSRF token is sent in the request body. The log and audit sinks keep it too. `csrftoken` and `sessionid` nested inside data you attach or log are not redacted either.
 - **Cron check-ins** (`sentry_sdk.monitor`, `capture_checkin`) are still sent. They pass through your `before_send` hook (returning `None` drops them) and then the event scrubbing, which has the gaps listed here.
 - **Your own `sentry_sdk.init()` call** made after `init_sentry()`, with or without `data_collection`, replaces its client: neither Observe Kit's scrubbing nor the metrics and logs drop applies, and the SDK's defaults apply, which send local variables.
 
@@ -220,8 +243,8 @@ Log sanitization is the narrowest safety net here. **Do not log secrets, persona
 
 **Not cleaned**
 
-- **Free text**, apart from emails and URLs: `password=hunter2` or `client_secret: ...` in a sentence, bare tokens, phone numbers, names, and `?token=...` with no URL or path before it. This covers positional arguments (`logger.info("password %s", value)`), the `str()` of any object, and a dict inside an exception message.
-- **Names that are not listed:** `client_secret`, `csrfmiddlewaretoken`, `id_token`, `user[password]` or an `x-auth-token` key keep their values, as do `code`, `key`, `session` and `sig` outside URL queries and `QUERY_STRING`. Names and addresses under any other key are not recognised.
+- **Free text**, apart from emails and URLs: `password=hunter2` or `client_secret: ...` in a sentence, bare tokens, phone numbers, names, and `?token=...` with no URL or path before it. This covers positional arguments (`logger.info("password %s", value)`), the `str()` of any object, a dict inside an exception message, and the arguments of an exception object, as in `logger.info("%s", ValueError({"password": ...}))` or the same exception in `extra`.
+- **Names that are not listed:** `client_secret`, `csrfmiddlewaretoken`, `csrftoken`, `sessionid`, `id_token`, `user[password]` or an `x-auth-token` key keep their values, also when nested, as do `code`, `key`, `session` and `sig` outside URL queries and `QUERY_STRING`. Names and addresses under any other key are not recognised.
 - **Mixed collections:** a list or set that mixes `[key, value]` pairs with other items is not read as pairs.
 - **A cookie dict** under another name, or passed as the message or an argument (`request.COOKIES`), keeps `sessionid`.
 - **The rest of `request.META`.** Only header, cookie and `QUERY_STRING` entries are treated. Under `runserver`, `META` includes the process environment, so its secrets are written unless their names are listed.
@@ -230,7 +253,7 @@ Log sanitization is the narrowest safety net here. **Do not log secrets, persona
 
 **Outputs not covered**
 
-- Handlers and formatters Observe Kit does not configure: your own (including those you pass through `configure_logging(extra=...)` without `RequestFormatter`), Django's `django` and `django.server` handlers, and `logging.lastResort`. Sentry has its own rules, above.
+- Handlers and formatters Observe Kit does not configure: your own (including those you pass through `configure_logging(extra=...)` without `RequestFormatter`), Django's `django` and `django.server` handlers, and `logging.lastResort`. Sentry has [its own handling](#log-data-in-sentry).
 - If writing to the stream fails, Python's `logging` error handler prints the original, unsanitized message and arguments.
 - A custom `RequestFormatter` format string that uses `%(exc_info)s` or other core record fields has not been tested. An attribute named like a core `LogRecord` field is treated as one.
 
