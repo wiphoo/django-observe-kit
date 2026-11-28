@@ -15,6 +15,9 @@ that level and a hash inside a URL cannot be recognised on a second pass.
 Objects are shown no more openly than the SDK would show them: see
 :mod:`.log_objects`.
 
+If an SDK internal that :mod:`.log_objects` relies on is missing or changed, both
+still deliver, with the log data replaced by a placeholder, and warn once.
+
 Neither hook may raise: the SDK then keeps the raw breadcrumb or event (and
 ``sentry-sdk`` 2.66 lets a ``before_breadcrumb`` error reach the logging call).
 """
@@ -28,14 +31,36 @@ from typing import Any, Dict, Optional, Tuple
 import sentry_sdk
 from sentry_sdk import serializer
 from sentry_sdk.integrations import Integration
+from sentry_sdk.integrations.logging import ignore_logger
 from sentry_sdk.scope import add_global_event_processor
 
-from ..conf import PII_SINK_LOGS
+from ..conf import BODY_REDACTED, PII_SINK_LOGS
 from ..log_sanitize import LOG_RECORD_CORE_FIELDS, sanitize_record, sanitize_template_and_args
 from ..pii_rules import PiiLevel, get_pii_config, marked_digests
-from .log_objects import SentryScrubber, breadcrumb_levels, event_levels
+from .log_objects import SentryScrubber, breadcrumb_levels, event_levels, sdk_drift
 
 _STRICTNESS = (PiiLevel.NONE, PiiLevel.BASIC, PiiLevel.SENSITIVE)
+_WITHHELD = f"{BODY_REDACTED} observe_kit: log data withheld, unsupported sentry-sdk"
+_DRIFT_LOGGER = logging.getLogger("observe_kit.sentry.sdk_drift")
+ignore_logger(_DRIFT_LOGGER.name)  # the warning must not go through Sentry itself
+_drift_warned = False
+
+
+def _sdk_drifted() -> bool:
+    """True if log data cannot be cleaned with this SDK. Warns the first time."""
+    global _drift_warned
+    name = sdk_drift()
+    if name is None:
+        return False
+    if not _drift_warned:
+        _drift_warned = True  # before logging: nothing the warning reaches warns again
+        _DRIFT_LOGGER.warning(
+            "observe_kit: sentry-sdk %s is not supported (internal %r is missing or changed); "
+            "log data is withheld from Sentry events and breadcrumbs",
+            getattr(sentry_sdk, "VERSION", "?"),
+            name,
+        )
+    return True
 
 
 class LogRecordIntegration(Integration):
@@ -75,6 +100,9 @@ class LogRecordIntegration(Integration):
             record = hint.get("log_record")
             if record is None:
                 return crumb
+            if _sdk_drifted():
+                kept = ("type", "level", "category", "timestamp")
+                return {**{k: crumb[k] for k in kept if k in crumb}, "message": _WITHHELD}
             clean = self._sanitize(record, breadcrumb_levels())[0]
             # Only the entries the SDK would send, chosen before any is dropped.
             sent = list(crumb.get("data", ()))[: serializer.MAX_DATABAG_BREADTH]
@@ -87,6 +115,13 @@ class LogRecordIntegration(Integration):
             return None
 
     def clean_event(self, event: Dict[str, Any], record: logging.LogRecord) -> None:
+        if _sdk_drifted():
+            # All of ``extra``: without the SDK's limits, dropping only the record's
+            # entries could move ones it would have cut off into view.
+            event.pop("extra", None)
+            event.pop("message", None)
+            event["logentry"] = {"message": _WITHHELD, "formatted": _WITHHELD}
+            return
         clean, level, text_level = self._sanitize(record, event_levels())
         extra = event.get("extra")
         if isinstance(extra, dict):
