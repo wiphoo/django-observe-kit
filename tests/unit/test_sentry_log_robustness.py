@@ -2,11 +2,13 @@
 
 import collections
 import datetime
+import enum
 import logging
 import types
 from typing import Any, Dict, List
 
 import pytest
+from django.utils.translation import gettext_lazy
 from sentry_sdk import serializer, utils
 from sentry_sdk.serializer import global_repr_processors
 
@@ -286,3 +288,102 @@ def test_the_installed_sdk_still_behaves_as_assumed(call: str) -> None:
         global_repr_processors.remove(processor)
     assert hints[0]["remaining_depth"] == levels
     assert isinstance(hints[0]["memo"], serializer.Memo)
+
+
+# --- a name that cannot be shown -------------------------------------------------
+
+
+class _Name(str):
+    """A pair name that is not an exact ``str``, so hooks and processors see it."""
+
+
+class _BrokenHookName(str):
+    def __sentry_repr__(self) -> str:
+        raise RuntimeError("no repr")
+
+
+class _MaskingHookName(str):
+    def __sentry_repr__(self) -> str:
+        return "***"
+
+
+class _NumberHookName(str):
+    def __sentry_repr__(self) -> Any:
+        return 5
+
+
+class _Label(enum.Enum):
+    PASSWORD = "password"
+
+    def __repr__(self) -> str:
+        return "label"
+
+
+class _HookedPair(list):  # type: ignore[type-arg]
+    def __sentry_repr__(self) -> str:
+        return "pair"
+
+
+class _UnprintableKey:
+    def __str__(self) -> str:
+        raise RuntimeError("no str")
+
+    def __repr__(self) -> str:
+        return KEPT
+
+
+class _BrokenPair(list):  # type: ignore[type-arg]
+    def __sentry_repr__(self) -> str:
+        raise RuntimeError("no repr")
+
+
+NAME_CASES: Dict[str, Any] = {
+    "processor": lambda: [[_Name("password"), HIDDEN]],
+    "broken_hook": lambda: [[_BrokenHookName("password"), HIDDEN]],
+    "masking_hook": lambda: [[_MaskingHookName("password"), HIDDEN]],
+    "number_hook": lambda: [[_NumberHookName("password"), HIDDEN]],
+    "tuple_pair": lambda: ((_BrokenHookName("password"), HIDDEN),),
+    "lone_pair": lambda: [_Name("password"), HIDDEN],
+    "query_string": lambda: [[_Name("QUERY_STRING"), "token=" + HIDDEN]],
+    # The other pairs must still be read as pairs.
+    "sibling_of_bad_name": lambda: [["password", HIDDEN], [_NumberHookName("a"), 1]],
+    "sibling_of_bad_pair": lambda: [["password", HIDDEN], _BrokenPair(["a", 1])],
+    "sibling_of_bad_tuple": lambda: [["password", HIDDEN], _BrokenFields(("a", 1))],
+    "enum_name": lambda: [[_Label.PASSWORD, HIDDEN]],
+    "lazy_name": lambda: [[gettext_lazy("password"), HIDDEN]],
+    "sibling_of_hooked_pair": lambda: [["password", HIDDEN], _HookedPair(["a", 1])],
+    "dict_key": lambda: {_UnprintableKey(): HIDDEN},
+    "namedtuple_field": lambda: collections.namedtuple("_Row", "password")(HIDDEN),
+}
+
+
+@pytest.mark.parametrize("call", LOG_CALLS)
+@pytest.mark.parametrize("kind", NAME_CASES)
+def test_a_value_whose_name_cannot_be_shown_is_redacted(
+    sentry: Sentry, kind: str, call: str
+) -> None:
+    def processor(value: Any, hint: Any) -> Any:
+        if type(value) is _Name:
+            raise RuntimeError("broken processor")
+        return NotImplemented
+
+    global_repr_processors.insert(0, processor)
+    try:
+        sentry.init()
+        getattr(LOGGER, call)("m", extra={"o": NAME_CASES[kind](), "good": KEPT})
+        data = _data(sentry, call)
+    finally:
+        global_repr_processors.remove(processor)
+
+    assert data["good"] == KEPT
+    assert HIDDEN not in sentry.payload
+
+
+@pytest.mark.parametrize("call", LOG_CALLS)
+def test_a_pair_name_that_is_shown_keeps_its_value(sentry: Sentry, call: str) -> None:
+    sentry.init()
+
+    pairs = [[_Name("colour"), KEPT], ["size", 2]]
+    getattr(LOGGER, call)("m", extra={"o": pairs})
+
+    assert _data(sentry, call) == {"o": [["colour", KEPT], ["size", 2]]}

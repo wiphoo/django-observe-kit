@@ -38,6 +38,7 @@ from django.db.models.query import QuerySet
 from django.http import QueryDict
 from django.http.request import HttpHeaders
 from django.utils.datastructures import MultiValueDict
+from django.utils.functional import Promise
 from sentry_sdk import serializer
 from sentry_sdk import utils as sentry_utils
 
@@ -50,6 +51,7 @@ from ..log_sanitize import (
     _plain,
     _plain_key,
     _Scrubber,
+    _Walk,
 )
 from ..pii_rules import PiiLevel
 
@@ -145,6 +147,23 @@ def _sdk_entries(mapping: "Mapping[Any, Any]") -> "List[Tuple[Any, Any]]":
     return list({_printed(k): (k, v) for k, v in islice(copied.items(), breadth)}.values())
 
 
+def _keep_pairs(originals: List[Any], shown: List[Any]) -> List[Any]:
+    """Keep a list of pairs readable as one, or the other pairs lose the key rules.
+
+    An entry that failed, or a sequence now shown as text, becomes a redacted pair.
+    """
+    if not any(isinstance(entry, list) and len(entry) == 2 for entry in shown):
+        return shown
+    result = []
+    for original, entry in zip(originals, shown):
+        if entry == BODY_REDACTED:
+            entry = [BODY_REDACTED, BODY_REDACTED]
+        elif isinstance(entry, str) and isinstance(original, (list, tuple)):
+            entry = [entry, BODY_REDACTED]
+        result.append(entry)
+    return result
+
+
 class SentryScrubber(_Scrubber):
     """:class:`~observe_kit.log_sanitize._Scrubber` for what is sent to Sentry.
 
@@ -238,15 +257,37 @@ class SentryScrubber(_Scrubber):
                     name, unknown = self._key(key, levels > 0)
                     result[name] = BODY_REDACTED if unknown else self._show(item, levels - 1)
                 return result
-            shown = []
+            originals, shown = [], []
             for item in islice(value, serializer.MAX_DATABAG_BREADTH if levels > 0 else None):
                 if not walk.spend():
                     break
+                originals.append(item)
                 shown.append(self._show(item, levels - 1))
-            # As in the console walk: a partly filtered pair list must not be sent.
-            return BODY_REDACTED if walk.nodes < 0 else shown
+            if walk.nodes < 0:  # as in the console walk: no partly filtered pair list
+                return BODY_REDACTED
+            if len(shown) == 2:
+                self._pair(originals[0], shown)
+            return _keep_pairs(originals, shown)
         finally:
             walk.path.discard(identity)
+
+    def _pair(self, first: Any, shown: List[Any]) -> None:
+        """:meth:`_key` for a ``[name, value]`` pair, whose rules read the shown name.
+
+        If the name cannot be told from what is shown, the value is redacted too.
+        """
+        if shown[0] != BODY_REDACTED:
+            # Only name types: ``str()`` of another object could run a query.
+            if type(first) is str or not isinstance(first, (str, bytes, enum.Enum, Promise)):
+                return
+            name = _plain(first, _Walk())
+            if not isinstance(name, str):
+                return
+            if isinstance(shown[0], str) and name in shown[0]:
+                shown[0] = name
+                return
+        # The name stays a string, or the list would no longer be read as pairs.
+        shown[:] = [shown[0] if isinstance(shown[0], str) else BODY_REDACTED, BODY_REDACTED]
 
     def _key(self, key: Any, sdk_walks: bool) -> Tuple[Any, bool]:
         """``(name, unknown)``. The SDK shows ``str(key)``, ``repr`` inside formatted text.
