@@ -29,7 +29,7 @@ Levels are case-insensitive in `OBSERVE_KIT` (e.g. `"basic"` works), but stored 
 | `sentry` | The [log data](#log-data-in-sentry) Sentry builds from log records, and `before_send` scrubbing of Sentry events: request headers, `query_string` + `request.url` query, parsed body (`data`), the `user` object, application `extra`, and breadcrumb `data` (honouring `EXTRA_*` fields and [redacting by credential name](#data-you-attach-to-sentry-yourself)). `request.cookies` is redacted wholesale. At `SENSITIVE`, the client IP (`request.env.REMOTE_ADDR`, `user.ip_address`) is hashed. | `BASIC` |
 | `audit` | `AuditLog` payload sanitization, including [credential redaction](#credential-redaction-otel-sentry-and-audit-sinks). | `BASIC` |
 
-A custom `before_send` passed to `init_sentry()` does not replace this scrubbing. It runs before Observe Kit's event scrubbing, but it does not get the raw event: data built from log records has already had the [log cleaning](#log-data-in-sentry), and the Sentry SDK's own `EventScrubber` has already filtered the names it knows. Observe Kit has not scrubbed the rest yet. Whatever the hook returns is then scrubbed, credential names included. The SDK does not serialize what the hook returns, so Observe Kit copies it first, and the scrubbing does not change the objects you attached there. Containers the SDK would open are copied in full to plain dicts and lists. Any other value that is not a JSON type is shown as the SDK's serializer would show an `extra` value (its repr processors, `__sentry_repr__`, the `datetime` format, then `custom_repr` or `repr()`, never `str()`; keys use `str()`, as in the SDK) and is then scrubbed as text. A secret that this text prints, such as a dataclass field, is sent unless the text rules catch it. A cycle, data nested more than 50 levels deep and containers beyond the first 100,000 become `[Filtered]`. Don't call `scrub_event()` inside it (hashed fields would be hashed twice). Returning `None` or a non-dict drops the event, as does an exception in the hook.
+A custom `before_send` passed to `init_sentry()` does not replace this scrubbing. It runs before Observe Kit's event scrubbing, but it does not get the raw event: data built from log records has already had the [log cleaning](#log-data-in-sentry), and the Sentry SDK's own `EventScrubber` has already filtered the names it knows. Observe Kit has not scrubbed the rest yet. Whatever the hook returns is then scrubbed, credential names included. The SDK does not serialize what the hook returns, so Observe Kit copies it first, and the scrubbing does not change the objects you attached there. [What your hook may add](#what-your-before_send-hook-may-add) lists the types that are kept. Don't call `scrub_event()` inside it (hashed fields would be hashed twice). Returning `None` or a non-dict drops the event, as does an exception in the hook.
 
 If Observe Kit cannot scrub an error event, it never sends that event. It sends a placeholder in its place, with the message `observe_kit: an error event could not be sanitized and was replaced by this one` and the fingerprint `observe_kit.sanitize_failure`. The placeholder holds only constants, the time, the `init_sentry()` environment and the event ID (a new one unless the ID is 32 hex characters), and the event's attachments are removed. A transaction or cron check-in that cannot be scrubbed is dropped. These failures, and a raising hook, are logged on `observe_kit.sentry.config.failures` as a warning with the exception type only (no message, traceback or event data), at most once a minute per process. Sentry ignores that logger, so the warning cannot create another event.
 
@@ -147,6 +147,23 @@ Limits:
 - **SDK debug output:** with the SDK's debug option on (for example `SENTRY_DEBUG=true`), a breadcrumb that is dropped here is printed **raw** to local stderr by the SDK. We reproduced this by forcing the cleaning to fail.
 - **Hashes can reach Sentry from the `logs` level.** With `logs: SENSITIVE` and `sentry: BASIC`, log data is hashed at the stricter level. The empty-salt warning of `init_sentry()` looks only at the Sentry level, so it does not fire for this combination: with an empty `PII_HASH_SALT` the hashes are unsalted. (With the `OBSERVE_KIT` setting, startup warns about an empty salt regardless.) Set a salt.
 
+## What your `before_send` hook may add
+
+At any Sentry level above `NONE`, the result of a `before_send` hook passed to `init_sentry()` may hold only these. Everything is scrubbed as usual, including redaction by credential name. This is about what is in the hook's result: what you attach before it (`set_extra` and so on) is serialized by the Sentry SDK as before, including its `repr()` of objects.
+
+| In the hook's result | Sent as |
+|---|---|
+| `None`, `str`, `int`, `bool`, finite `float` | as is |
+| mappings, `list`, `tuple`, `set`, `frozenset`, and their subclasses (such as `OrderedDict`, a namedtuple, a `QueryDict`) | plain objects and lists, in full; a namedtuple loses its field names, a `QueryDict` keeps one value per key |
+| `datetime`, exactly this type (also as the event `timestamp`) | UTC text, such as `2026-01-02T03:04:05.000000Z` |
+| `date`, `Decimal`, `UUID`, exactly these types | their standard text |
+| subclasses of `str`, `int`, `float` (including `IntEnum` and `str`-based enums) | the base value; the subclass's `__str__` and `__repr__` are not used |
+| `bytes`, `bytearray` and their subclasses | text decoded from the bytes |
+
+Everything else becomes `[Filtered]`: any other object, dataclasses (also ones that subclass a type above), anything whose class defines `__sentry_repr__`, subclasses of `datetime`, `date`, `Decimal` and `UUID`, `time`, `timedelta`, paths, other enums, lazy strings, `NaN` and infinite floats, `complex`, `range`, `deque`, `array`, `memoryview` and generators. So do cycles, data nested more than 50 levels deep, containers beyond the first 100,000 and a value that raises while being copied. For a filtered object Observe Kit calls no `repr()`, `str()`, `__sentry_repr__` or repr processor. Repr processors are not run on the hook's result at all.
+
+A dictionary key follows the same rules; when a key is filtered, so is its value. In a two-item list or tuple, if the first item is filtered, the second is too, as it may be the value of a credential name. In a list of such pairs, a filtered entry becomes a filtered pair, so the other pairs are still redacted by name. To send something else, convert it to a string or a dict yourself, and leave the secrets out.
+
 ## Data you attach to Sentry yourself
 
 At any Sentry level above `NONE`, in what you attach with `set_extra`, `set_context`, `set_tag`, `set_user`, `add_breadcrumb`, the `capture_message` keyword arguments, span data and tags, or add in your `before_send` hook, the value under a [`BODY_SECRET_KEYS` name](#credential-redaction-otel-sentry-and-audit-sinks) becomes `[Filtered]`. These are the names `audit()` redacts:
@@ -159,7 +176,7 @@ At any Sentry level above `NONE`, in what you attach with `set_extra`, `set_cont
 **Still sent as is** (tested through `init_sentry()` at `BASIC` and `SENSITIVE`):
 
 - other names, such as `client_secret` or `user_password`, and `code`, `key`, `session` and `sig`;
-- a secret inside a string: a message such as `password=...`, serialized JSON, or the `repr()` the SDK makes of an object such as a dataclass;
+- a secret inside a string: a message such as `password=...`, serialized JSON, or the `repr()` the SDK makes of an object such as a dataclass that you attach before `before_send` (an object your hook adds is [filtered](#what-your-before_send-hook-may-add));
 - the fields of a namedtuple: the SDK sends it as a list, without field names.
 
 Event fields other than the ones listed above are not redacted by name, and attachments are sent as given. Remove secrets before you attach data. Adding an exact name to `EXTRA_DROP_HEADERS` extends removal to that name (for every sink). A log call's `extra` gets the [log rules](#log-data-in-sentry) first.

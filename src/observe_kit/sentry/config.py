@@ -1,15 +1,16 @@
 from __future__ import annotations
 
+import dataclasses
 import json
 import logging
 import math
 import re
 import time
-import uuid
 from bisect import bisect_right
 from collections.abc import Hashable
 from dataclasses import dataclass, field, replace
-from datetime import datetime, timezone
+from datetime import date, datetime, timezone
+from decimal import Decimal
 from itertools import accumulate, groupby, islice
 from typing import (
     Any,
@@ -37,13 +38,12 @@ from urllib.parse import (
     urlsplit,
     urlunsplit,
 )
+from uuid import UUID, uuid4
 
 import sentry_sdk
-from sentry_sdk import serializer
 from sentry_sdk.integrations import Integration
 from sentry_sdk.integrations.django import DjangoIntegration
 from sentry_sdk.integrations.logging import ignore_logger
-from sentry_sdk.utils import format_timestamp
 
 from ..conf import (
     BODY_REDACTED,
@@ -56,6 +56,7 @@ from ..conf import (
 from ..pii_rules import (
     _EMAIL_FULLMATCH_RE,
     PiiLevel,
+    _Digest,
     _hash_value,
     _mask_value,
     effective_sets,
@@ -2850,32 +2851,66 @@ _MAX_HOOK_DEPTH = 50
 _MAX_HOOK_CONTAINERS = 100_000
 
 
-def _sdk_leaf(value: Any) -> Any:
-    """``value`` as the SDK's own serializer would send it as an ``extra`` entry.
+def _format_time(when: datetime) -> str:
+    """``when`` in the Sentry SDK's timestamp format (UTC)."""
+    return when.astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%S.%fZ")
 
-    Its rules, in its order: repr processors, ``__sentry_repr__``, the ``datetime``
-    format, then ``custom_repr`` / ``repr()``. Never ``str()``.
+
+# Types sent as text, matched by exact type: a subclass can change what that text says.
+_SAFE_TEXT: Mapping[type, Callable[[Any], str]] = {
+    datetime: _format_time,
+    date: date.isoformat,
+    Decimal: str,
+    UUID: str,
+}
+_HOOK_CONTAINERS = (Mapping, list, tuple, set, frozenset)
+
+
+def _safe_value(value: Any) -> Any:
+    """A non-container from a hook's result as plain JSON, or ``[Filtered]``.
+
+    Never runs the code of a type that is not allowed: only ``type(value)`` is looked
+    at (``isinstance`` would evaluate a lazy object). A subclass of ``str``, ``int``,
+    ``float``, ``bytes`` or ``bytearray`` gives its base value, read with the base
+    type's own methods. Declaring ``__sentry_repr__``, or being a dataclass, makes a
+    value a custom object.
     """
-    options = sentry_sdk.get_client().options
-    sent = serializer.serialize(
-        {"extra": {"value": value}},
-        max_value_length=options.get("max_value_length"),
-        custom_repr=options.get("custom_repr"),
-    )["extra"]["value"]
-    # Text is the contract of every one of those hooks.
-    return sent if isinstance(sent, str) else BODY_REDACTED
+    cls: Any = type(value)
+    if value is None or cls in (str, int, bool, _Digest):
+        return value
+    render = _SAFE_TEXT.get(cls)
+    if render is not None:
+        return render(value)
+    if hasattr(cls, "__sentry_repr__") or dataclasses.is_dataclass(cls):
+        return BODY_REDACTED
+    if issubclass(cls, str):
+        return str.__str__(value)
+    if issubclass(cls, int):
+        return int.__int__(value)
+    if issubclass(cls, float):
+        number = float.__float__(value)
+        return number if math.isfinite(number) else BODY_REDACTED
+    # Decoded here, so that the name rules also see byte keys and pair names.
+    for base in (bytes, bytearray):
+        if issubclass(cls, base):
+            return base.decode(value, "utf-8", "replace")
+    return BODY_REDACTED
 
 
-def _sdk_would_open(value: Any) -> bool:
-    """True when the SDK would send the items of ``value``, not a text of its own for it."""
-    if not isinstance(value, (Mapping, *serializer.sequence_types)):
-        return False
-    if callable(getattr(type(value), "__sentry_repr__", None)):
-        return False
-    hints = {"memo": serializer.Memo(), "remaining_depth": serializer.MAX_DATABAG_DEPTH}
-    return all(
-        processor(value, hints) is NotImplemented for processor in serializer.global_repr_processors
-    )
+def _fail_closed_pairs(originals: List[Any], copied: List[Any]) -> List[Any]:
+    """Keep the name rules working where something in ``[name, value]`` pairs was filtered."""
+    # A name that was filtered cannot be checked, so its value goes too.
+    if (
+        len(copied) == 2
+        and copied[0] == BODY_REDACTED
+        and not (type(originals[0]) is str and originals[0] == BODY_REDACTED)
+    ):
+        return [BODY_REDACTED, BODY_REDACTED]
+    if not any(isinstance(entry, list) and len(entry) == 2 for entry in copied):
+        return copied
+    # A filtered entry becomes a redacted pair, or the list stops being read as pairs
+    # and the other values are no longer redacted by name.
+    return [[BODY_REDACTED, BODY_REDACTED] if entry == BODY_REDACTED else entry for entry in copied]
 
 
 def _detached_json(node: Any) -> Any:
@@ -2884,33 +2919,44 @@ def _detached_json(node: Any) -> Any:
     The SDK does not serialize what ``before_send`` returns: the hook may have attached
     objects the application owns (the scrubbers change containers in place), values
     that would lose the whole event in the transport, cycles or very deep data.
-    Containers the SDK would open are copied (in full: nothing is trimmed again), any
-    other non-JSON value is shown as the SDK would show it (:func:`_sdk_leaf`), and a
-    cycle or anything past the limits becomes ``[Filtered]``.
+    Mappings, lists, tuples and sets are copied in full (a dataclass, or a class with
+    ``__sentry_repr__``, is not opened). Other values go through :func:`_safe_value`.
+    A cycle, anything past the limits and a value that raises become ``[Filtered]``.
+    No repr processor, ``repr()`` or ``__sentry_repr__`` is called.
     """
     path: Set[int] = set()
     containers = 0
 
     def walk(value: Any) -> Any:
+        try:
+            cls: Any = type(value)
+            if (
+                not issubclass(cls, _HOOK_CONTAINERS)
+                or hasattr(cls, "__sentry_repr__")
+                or dataclasses.is_dataclass(cls)
+            ):
+                return _safe_value(value)
+            return open_container(value, cls)
+        except Exception:  # noqa: BLE001 - lose this value, not the whole event
+            return BODY_REDACTED
+
+    def open_container(value: Any, cls: type) -> Any:
         nonlocal containers
-        if value is None or isinstance(value, int):
-            return value
-        if isinstance(value, float):
-            return value if math.isfinite(value) else _sdk_leaf(value)
-        if not callable(getattr(type(value), "__sentry_repr__", None)):
-            if isinstance(value, (str, bytes, bytearray)):
-                return value
-        if not _sdk_would_open(value):
-            return _sdk_leaf(value)
         containers += 1
         if id(value) in path or len(path) >= _MAX_HOOK_DEPTH or containers > _MAX_HOOK_CONTAINERS:
             return BODY_REDACTED
         path.add(id(value))
         try:
-            if isinstance(value, Mapping):
-                # Keys as the SDK sends them.
-                return {str(key): walk(item) for key, item in value.items()}
-            return [walk(item) for item in value]
+            if issubclass(cls, Mapping):
+                result: Dict[Any, Any] = {}
+                for key, item in value.items():
+                    name = BODY_REDACTED if issubclass(type(key), _HOOK_CONTAINERS) else walk(key)
+                    # As with a pair: an unknown name takes its value with it.
+                    unknown = name == BODY_REDACTED
+                    result[name] = BODY_REDACTED if unknown else walk(item)
+                return result
+            originals = list(value)
+            return _fail_closed_pairs(originals, [walk(item) for item in originals])
         finally:
             path.discard(id(value))
 
@@ -2960,10 +3006,10 @@ def _placeholder_event(event_id: Any, environment: str) -> Dict[str, Any]:
     value taken from the failed event is its ID, and only if it has the ID format.
     """
     if not (isinstance(event_id, str) and _EVENT_ID_RE.fullmatch(event_id)):
-        event_id = uuid.uuid4().hex
+        event_id = uuid4().hex
     return {
         "event_id": event_id,
-        "timestamp": format_timestamp(datetime.now(timezone.utc)),
+        "timestamp": _format_time(datetime.now(timezone.utc)),
         "platform": "python",
         "level": "error",
         "environment": environment,
@@ -3126,11 +3172,13 @@ def init_sentry(
             and whatever it returns is then scrubbed, so data it adds is covered.
             The event it gets is not raw: the SDK's ``EventScrubber`` has already
             run, and data built from log records is already cleaned (see below);
-            Observe Kit has not scrubbed the rest yet. In the returned event, a value
-            that is not a JSON type is sent as the SDK's serializer would show it
-            (``__sentry_repr__``, ``datetime`` format, ``repr()``), then scrubbed;
-            cycles and very deep or very large data become ``[Filtered]``. Returning
-            ``None`` (or a non-dict) drops the event, as does raising.
+            Observe Kit has not scrubbed the rest yet. In the returned event, besides
+            JSON data (dicts, lists and the like), ``datetime``, ``date``, ``Decimal``
+            and ``UUID`` values are sent as text, then scrubbed; bytes and subclasses
+            of ``str`` / ``int`` / ``float`` as their base value. Other objects,
+            including dataclasses, cycles and very deep or very large data become
+            ``[Filtered]``. Returning ``None`` (or a non-dict) drops the event, as
+            does raising.
         pii_level: Optional PII level for Sentry. If None, uses per-sink PII configuration.
         include_local_variables: Send stack-frame local variables with events. Off by
             default: they hold arbitrary application data, and key-based scrubbing

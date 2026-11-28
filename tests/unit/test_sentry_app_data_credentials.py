@@ -5,20 +5,28 @@ capturing transport.
 """
 
 import copy
+import dataclasses
+import enum
 import io
 import json
 import logging
-from collections import deque
-from datetime import date, datetime, timezone
+from array import array
+from collections import OrderedDict, deque, namedtuple
+from datetime import date, datetime, time, timedelta, timezone, tzinfo
 from decimal import Decimal
+from pathlib import PurePosixPath
 from types import MappingProxyType
 from typing import Any, Callable, Dict, Iterator, List, Optional
 from unittest.mock import patch
+from uuid import UUID
 
 import pytest
 import sentry_sdk
+from django.http import QueryDict
 from django.test import override_settings
+from django.utils.translation import gettext_lazy
 from sentry_sdk import serializer
+from sentry_sdk import utils as sentry_utils
 from sentry_sdk.envelope import Envelope
 from sentry_sdk.integrations.logging import LoggingIntegration
 from sentry_sdk.transport import Transport
@@ -240,89 +248,223 @@ def _through_hook(value: Any) -> Any:
 
 WHEN = datetime(2026, 1, 2, 3, 4, 5, tzinfo=timezone.utc)
 WHEN_SENT = "2026-01-02T03:04:05.000000Z"
+ONE = UUID(int=1)
+ONE_SENT = "00000000-0000-0000-0000-000000000001"
+FILTERED = "[Filtered]"
 
 
-class _Hidden:
-    def __repr__(self) -> str:
-        return "Hidden(masked)"
+class _IntEnum(enum.IntEnum):
+    A = 1
 
+
+class _StrEnum(str, enum.Enum):
+    A = "a"
+
+
+class _PlainEnum(enum.Enum):
+    A = SECRET
+
+
+class _Str(str):
     def __str__(self) -> str:
         return SECRET
 
+    __repr__ = __str__
 
-class _SentryRepr:
-    def __sentry_repr__(self) -> str:
-        return "shown by __sentry_repr__"
+
+class _Int(int):
+    def __int__(self) -> int:
+        raise AssertionError("custom text")
 
     def __repr__(self) -> str:
         return SECRET
 
 
-class _SentryReprDict(Dict[str, str]):
-    def __sentry_repr__(self) -> str:
-        return "closed dict"
-
-
-class _SentryReprList(List[str]):
-    def __sentry_repr__(self) -> str:
-        return "closed list"
-
-
-class _SentryReprStr(str):
-    def __sentry_repr__(self) -> str:
-        return "closed str"
-
-
-class _BrokenRepr:
+class _Float(float):
     def __repr__(self) -> str:
-        raise RuntimeError(SECRET)
+        return SECRET
+
+
+class _Bytes(bytes):
+    def __bytes__(self) -> bytes:
+        return SECRET.encode()
+
+    def decode(self, *args: Any, **kwargs: Any) -> str:
+        return SECRET
+
+
+def _leaking_subclass(base: type) -> type:
+    def text(self: Any, *args: Any) -> str:
+        return SECRET
+
+    names = ("__str__", "__repr__", "isoformat", "strftime", "__format__")
+    return type(f"Leaking{base.__name__}", (base,), {name: text for name in names})
+
+
+_Named = namedtuple("_Named", "first second")
 
 
 @pytest.mark.parametrize(
     "value, expected",
     [
+        # The safe types.
         (WHEN, WHEN_SENT),
+        (WHEN.astimezone(timezone(timedelta(hours=7))), WHEN_SENT),
         ({"at": [WHEN]}, {"at": [WHEN_SENT]}),
-        (date(2026, 1, 2), "datetime.date(2026, 1, 2)"),
-        (Decimal("1.5"), "Decimal('1.5')"),
-        (float("nan"), "nan"),
-        (_Hidden(), "Hidden(masked)"),
-        (_SentryRepr(), "shown by __sentry_repr__"),
-        (_SentryReprDict(inner=SECRET), "closed dict"),
-        (_SentryReprList([SECRET]), "closed list"),
-        (_SentryReprStr(SECRET), "closed str"),
-        (_BrokenRepr(), "<broken repr>"),
-        (deque([1]), "deque([1])"),
+        (date(2026, 1, 2), "2026-01-02"),
+        (Decimal("1.5"), "1.5"),
+        (ONE, ONE_SENT),
+        ([None, True, 2, 2.5, "text"], [None, True, 2, 2.5, "text"]),
+        (list(range(25)), list(range(25))),  # JSON data is not trimmed
+        # Delivered by 0.1.0, so kept: the base type's value, never the subclass's text.
+        (_IntEnum.A, 1),
+        (_StrEnum.A, "a"),
+        (_Str("base"), "base"),
+        (_Int(3), 3),
+        (_Float(1.5), 1.5),
         (b"abc", "abc"),
+        (bytearray(b"abc"), "abc"),
+        (_Bytes(b"abc"), "abc"),
         ({1}, [1]),
-        ({(1, 2): "x"}, {"(1, 2)": "x"}),
-        (MappingProxyType({"password": SECRET}), {"password": "[Filtered]"}),
-        (list(range(25)), list(range(25))),  # JSON data is not trimmed again
+        (frozenset([1]), [1]),
+        ((1, 2), [1, 2]),
+        (OrderedDict(a=1), {"a": 1}),
+        (_Named(1, 2), [1, 2]),
+        (QueryDict("a=1&a=2"), {"a": "2"}),
+        (MappingProxyType({"password": SECRET}), {"password": FILTERED}),
+        ({b"password": SECRET}, {"password": FILTERED}),
+        ([[b"password", SECRET]], [["password", FILTERED]]),
+        # Subclasses of the other safe types are filtered.
+        (_leaking_subclass(datetime)(2026, 1, 2), FILTERED),
+        (_leaking_subclass(date)(2026, 1, 2), FILTERED),
+        (_leaking_subclass(Decimal)("1"), FILTERED),
+        # Everything else.
+        (time(1, 2), FILTERED),
+        (timedelta(1), FILTERED),
+        (PurePosixPath(f"/{SECRET}"), FILTERED),
+        (_PlainEnum.A, FILTERED),
+        (float("nan"), FILTERED),
+        (float("-inf"), FILTERED),
+        (_Float("inf"), FILTERED),
+        (1j, FILTERED),
+        (range(2), FILTERED),
+        (deque([SECRET]), FILTERED),
+        (array("i", [1]), FILTERED),
+        (memoryview(b"abc"), FILTERED),
+        (object(), FILTERED),
+        (gettext_lazy(SECRET), FILTERED),
     ],
 )
-def test_user_hook_values_are_sent_as_the_sdk_shows_them(value: Any, expected: Any) -> None:
-    assert _through_hook(value) == expected
+def test_user_hook_value_is_kept_only_if_its_type_is_safe(value: Any, expected: Any) -> None:
+    sent = _through_hook(value)
+
+    assert sent == expected and type(sent) is type(expected)
 
 
-def test_user_hook_object_text_is_still_scrubbed() -> None:
-    class Contact:
-        def __repr__(self) -> str:
-            return "Contact(alice@example.com, https://h.test/p?token=hunter2-RAW)"
+def test_user_hook_custom_objects_are_filtered_without_running_their_code() -> None:
+    calls: List[str] = []
 
-    assert _through_hook(Contact()) == "Contact(a***@example.com, https://h.test/p?token=REDACTED)"
+    def spy(self: Any, *args: Any) -> str:
+        calls.append(type(self).__name__)
+        return SECRET
 
+    hooks = {"__str__": spy, "__repr__": spy, "__sentry_repr__": spy, "__format__": spy}
 
-def test_user_hook_values_honour_sdk_repr_processors() -> None:
+    @dataclasses.dataclass(repr=False)
+    class Credentials:
+        password: str = SECRET
+
+    @dataclasses.dataclass(repr=False)
+    class ListCredentials(List[str]):
+        password: str = SECRET
+
+    objects: List[Any] = [Credentials(), ListCredentials()]
+    for base in (object, dict, list, str, int):
+        objects.append(type(f"Own{base.__name__}", (base,), dict(hooks))())
+    for custom in (Credentials, ListCredentials):
+        custom.__str__ = custom.__repr__ = spy  # type: ignore[method-assign,assignment]
+
     def processor(value: Any, hints: Dict[str, Any]) -> Any:
-        return "processed" if isinstance(value, _Hidden) or value == [SECRET] else NotImplemented
+        calls.append("repr processor")
+        return NotImplemented
 
-    serializer.global_repr_processors.append(processor)
+    def hook(event: Event, hint: Dict[str, Any]) -> Event:
+        serializer.global_repr_processors.append(processor)  # after the SDK serialized
+        event["extra"] = {"v": objects}
+        return event
+
     try:
-        sent = _through_hook({"a": _Hidden(), "b": [SECRET]})
+        (sent,) = _capture(lambda s: None, before_send=hook)
     finally:
         serializer.global_repr_processors.remove(processor)
 
-    assert sent == {"a": "processed", "b": "processed"}
+    assert sent["extra"]["v"] == [FILTERED] * len(objects)
+    assert calls == []
+
+
+def test_user_hook_custom_keys_are_filtered_with_their_values() -> None:
+    sent = _through_hook({(1, 2): SECRET, _PlainEnum.A: SECRET, date(2026, 1, 2): "d", 7: "i"})
+
+    assert sent == {FILTERED: FILTERED, "2026-01-02": "d", "7": "i"}
+
+
+@pytest.mark.parametrize(
+    "value, expected",
+    [
+        # A filtered entry must not stop the other pairs being read as pairs.
+        ([["password", SECRET], object()], [["password", FILTERED], [FILTERED, FILTERED]]),
+        # A name that cannot be told takes its value with it.
+        ([gettext_lazy("password"), SECRET], [FILTERED, FILTERED]),
+        ([[_PlainEnum.A, SECRET], ["token", SECRET]], [[FILTERED, FILTERED], ["token", FILTERED]]),
+        (((object(), SECRET),), [[FILTERED, FILTERED]]),
+    ],
+)
+def test_user_hook_pairs_fail_closed(value: Any, expected: Any) -> None:
+    assert _through_hook(value) == expected
+
+
+def test_user_hook_value_that_raises_is_filtered_alone() -> None:
+    class BrokenZone(tzinfo):
+        def utcoffset(self, when: Optional[datetime]) -> timedelta:
+            raise RuntimeError(SECRET)
+
+    class BrokenList(List[str]):
+        def __iter__(self) -> Iterator[str]:
+            raise RuntimeError(SECRET)
+
+    sent = _through_hook([datetime(2026, 1, 2, tzinfo=BrokenZone()), BrokenList(), "kept"])
+
+    assert sent == [FILTERED, FILTERED, "kept"]
+
+
+def test_user_hook_safe_values_are_still_scrubbed() -> None:
+    sent = _through_hook({"password": ONE, "who": _Str("alice@example.com")})
+
+    assert sent == {"password": FILTERED, "who": "a***@example.com"}
+
+
+@pytest.mark.parametrize(
+    "module, name",
+    [
+        (serializer, "sequence_types"),
+        (serializer, "global_repr_processors"),
+        (sentry_utils, "format_timestamp"),
+    ],
+)
+def test_user_hook_copy_does_not_depend_on_sdk_internals(
+    module: Any, name: str, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    with patch("observe_kit.sentry.config.sentry_sdk.init") as mock_init:
+        init_sentry(
+            dsn="https://k@sentry.invalid/1",
+            environment="test",
+            before_send=lambda event, hint: event,
+        )
+    monkeypatch.delattr(module, name)
+
+    sent = mock_init.call_args[1]["before_send"]({"extra": {"at": [WHEN], "o": object()}}, {})
+
+    assert sent == {"extra": {"at": [WHEN_SENT], "o": FILTERED}}
 
 
 def test_user_hook_datetime_timestamps_are_delivered() -> None:
@@ -335,6 +477,16 @@ def test_user_hook_datetime_timestamps_are_delivered() -> None:
 
     assert sent["timestamp"] == WHEN_SENT
     assert sent["breadcrumbs"]["values"][0]["timestamp"] == WHEN_SENT
+
+
+def test_objects_attached_before_the_hook_are_serialized_by_the_sdk_as_before() -> None:
+    class Shown:
+        def __repr__(self) -> str:
+            return "Shown()"
+
+    (sent,) = _capture(lambda s: s.set_extra("v", Shown()), before_send=lambda event, hint: event)
+
+    assert sent["extra"]["v"] == "Shown()"
 
 
 PLACEHOLDER = "observe_kit: an error event could not be sanitized and was replaced by this one"
