@@ -26,6 +26,8 @@ from collections.abc import Mapping, Sequence, Set, ValuesView
 from dataclasses import replace
 from typing import Any, Callable, Dict, Optional, Tuple
 
+from django.db.models.query import QuerySet
+
 from .conf import BODY_REDACTED, BODY_SECRET_KEYS, PII_SINK_LOGS, cgi_header_name
 from .pii_rules import PiiLevel, get_pii_config, sanitize_body
 from .sentry.config import _PiiOpts, _scrub_query_string, _scrub_text
@@ -85,6 +87,8 @@ class _Walk:
         self.nodes = _MAX_NODES
         # Set when an original's ``repr`` can show more than its copy.
         self.hidden = False
+        # Sentry only: leave an unevaluated QuerySet unread (``str()`` would run it).
+        self.keep_lazy = False
 
     def spend(self) -> bool:
         self.nodes -= 1
@@ -121,6 +125,9 @@ def _plain(value: Any, walk: _Walk) -> Any:
     if isinstance(value, type):
         return value.__name__
     if not _is_container(value):
+        if walk.keep_lazy and isinstance(value, QuerySet) and value._result_cache is None:
+            walk.hidden = True
+            return BODY_REDACTED
         try:
             return render_text(value)
         except Exception:  # noqa: BLE001 - a broken __str__ must not lose the whole record
@@ -331,11 +338,13 @@ def sanitize_record(
     exception_attributes: bool = False,
     level: Optional[PiiLevel] = None,
     text_level: Optional[PiiLevel] = None,
+    scrubber_class: Callable[..., _Scrubber] = _Scrubber,
 ) -> logging.LogRecord:
     """Return a copy of ``record`` sanitized at the ``logs`` PII level. Never raises.
 
     ``level`` replaces the ``logs`` level; ``text_level`` replaces it for free text only.
-    ``record`` itself is returned at ``NONE``.
+    ``record`` itself is returned at ``NONE``. ``scrubber_class`` changes how objects
+    are rendered (see :mod:`observe_kit.sentry.log_objects`).
     """
     try:
         if level is None:
@@ -347,12 +356,37 @@ def sanitize_record(
             return redacted_record(record)
         _state.active = True
         try:
-            scrubber = _Scrubber(level, text_level)
+            scrubber = scrubber_class(level, text_level)
             return _sanitize(record, scrubber, format_exception, exception_attributes)
         finally:
             _state.active = False
     except Exception:  # noqa: BLE001 - never raise from inside logging, never emit raw
         return redacted_record(record)
+
+
+def _is_plain_json(value: Any) -> bool:
+    """True when ``value`` holds only exact JSON types (tuples as arrays), within limits.
+
+    Anything else, including a subclass, may print less than its items or fields.
+    """
+    stack = [(value, 0)]
+    nodes = 0
+    while stack:
+        node, depth = stack.pop()
+        kind = type(node)
+        if kind in (type(None), bool, int, float, str):
+            continue
+        if kind is dict:
+            if not all(type(key) is str for key in node):
+                return False
+            node = node.values()
+        elif kind not in (list, tuple):
+            return False
+        nodes += len(node)
+        if depth >= _MAX_DEPTH or nodes > _MAX_NODES:
+            return False  # also ends a cycle
+        stack.extend((item, depth + 1) for item in node)
+    return True
 
 
 def sanitize_template_and_args(
@@ -365,9 +399,10 @@ def sanitize_template_and_args(
     """``(template, args)`` to send beside ``clean``, the sanitized copy of ``record``.
 
     The ``%`` template is kept (it is what Sentry groups by), scrubbed as text. The
-    arguments are returned only when sanitizing changed neither them nor the formatted
-    message, else ``None``: a secret can be split between template and argument
-    (``"token=%s"``), so no single argument can be cleaned on its own. Never raises.
+    arguments are returned only when they are plain JSON values and sanitizing changed
+    neither them nor the formatted message, else ``None``: a secret can be split between
+    template and argument (``"token=%s"``), so no single argument can be cleaned on its
+    own, and an object's fields can show more than its ``repr``. Never raises.
     """
     message = clean.getMessage()
     if not record.args or message == _PLACEHOLDER or getattr(_state, "active", False):
@@ -384,7 +419,7 @@ def sanitize_template_and_args(
         # text the SDK's handler cached.
         strict = _Scrubber(level)
         raw = record.__dict__.get("message")
-        if message != raw or strict.text(message) != raw:
+        if message != raw or strict.text(message) != raw or not _is_plain_json(record.args):
             return template, None
         args = _plain(record.args, strict.walk)
         unchanged = not strict.walk.hidden and strict.leaves(strict._rules(args)) == args
