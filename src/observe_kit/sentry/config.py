@@ -2,9 +2,14 @@ from __future__ import annotations
 
 import json
 import logging
+import math
+import re
+import time
+import uuid
 from bisect import bisect_right
 from collections.abc import Hashable
 from dataclasses import dataclass, field, replace
+from datetime import datetime, timezone
 from itertools import accumulate, groupby, islice
 from typing import (
     Any,
@@ -34,8 +39,11 @@ from urllib.parse import (
 )
 
 import sentry_sdk
+from sentry_sdk import serializer
 from sentry_sdk.integrations import Integration
 from sentry_sdk.integrations.django import DjangoIntegration
+from sentry_sdk.integrations.logging import ignore_logger
+from sentry_sdk.utils import format_timestamp
 
 from ..conf import (
     BODY_REDACTED,
@@ -2842,34 +2850,126 @@ _MAX_HOOK_DEPTH = 50
 _MAX_HOOK_CONTAINERS = 100_000
 
 
-def _detached_json(node: Any) -> Any:
-    """Copy a hook's result into new plain dicts and lists the scrubbers can walk.
+def _sdk_leaf(value: Any) -> Any:
+    """``value`` as the SDK's own serializer would send it as an ``extra`` entry.
 
-    The hook may have attached objects the application owns (the scrubbers change
-    containers in place), cycles or very deep data. A cycle, anything past the limits,
-    and a value that cannot be sent as JSON become ``[Filtered]``.
+    Its rules, in its order: repr processors, ``__sentry_repr__``, the ``datetime``
+    format, then ``custom_repr`` / ``repr()``. Never ``str()``.
+    """
+    options = sentry_sdk.get_client().options
+    sent = serializer.serialize(
+        {"extra": {"value": value}},
+        max_value_length=options.get("max_value_length"),
+        custom_repr=options.get("custom_repr"),
+    )["extra"]["value"]
+    # Text is the contract of every one of those hooks.
+    return sent if isinstance(sent, str) else BODY_REDACTED
+
+
+def _sdk_would_open(value: Any) -> bool:
+    """True when the SDK would send the items of ``value``, not a text of its own for it."""
+    if not isinstance(value, (Mapping, *serializer.sequence_types)):
+        return False
+    if callable(getattr(type(value), "__sentry_repr__", None)):
+        return False
+    hints = {"memo": serializer.Memo(), "remaining_depth": serializer.MAX_DATABAG_DEPTH}
+    return all(
+        processor(value, hints) is NotImplemented for processor in serializer.global_repr_processors
+    )
+
+
+def _detached_json(node: Any) -> Any:
+    """Copy a hook's result into new JSON-ready dicts and lists.
+
+    The SDK does not serialize what ``before_send`` returns: the hook may have attached
+    objects the application owns (the scrubbers change containers in place), values
+    that would lose the whole event in the transport, cycles or very deep data.
+    Containers the SDK would open are copied (in full: nothing is trimmed again), any
+    other non-JSON value is shown as the SDK would show it (:func:`_sdk_leaf`), and a
+    cycle or anything past the limits becomes ``[Filtered]``.
     """
     path: Set[int] = set()
     containers = 0
 
     def walk(value: Any) -> Any:
         nonlocal containers
-        if value is None or isinstance(value, (str, int, float, bytes, bytearray)):
+        if value is None or isinstance(value, int):
             return value
-        if not isinstance(value, (Mapping, list, tuple, set, frozenset)):
-            return BODY_REDACTED
+        if isinstance(value, float):
+            return value if math.isfinite(value) else _sdk_leaf(value)
+        if not callable(getattr(type(value), "__sentry_repr__", None)):
+            if isinstance(value, (str, bytes, bytearray)):
+                return value
+        if not _sdk_would_open(value):
+            return _sdk_leaf(value)
         containers += 1
         if id(value) in path or len(path) >= _MAX_HOOK_DEPTH or containers > _MAX_HOOK_CONTAINERS:
             return BODY_REDACTED
         path.add(id(value))
         try:
             if isinstance(value, Mapping):
-                return {key: walk(item) for key, item in value.items()}
+                # Keys as the SDK sends them.
+                return {str(key): walk(item) for key, item in value.items()}
             return [walk(item) for item in value]
         finally:
             path.discard(id(value))
 
     return walk(node)
+
+
+# Sentry records nothing from this logger (no event, no breadcrumb), so a warning
+# about an event that failed cannot start another one.
+_failure_logger = logging.getLogger(f"{__name__}.failures")
+ignore_logger(_failure_logger.name)
+_FAILURE_WARNING_SECONDS = 60
+_last_failure_warning = float("-inf")
+
+
+def _warn_failure(stage: str, error: Exception, outcome: str) -> None:
+    """Say that an event hook failed, at most once a minute.
+
+    No event data, exception message or traceback: any of them can hold a secret.
+    """
+    global _last_failure_warning
+    now = time.monotonic()
+    if now - _last_failure_warning < _FAILURE_WARNING_SECONDS:
+        return
+    _last_failure_warning = now
+    try:
+        _failure_logger.warning(
+            "observe_kit: Sentry %s raised %s; %s. No further warning for %d seconds.",
+            stage,
+            type(error).__name__,
+            outcome,
+            _FAILURE_WARNING_SECONDS,
+        )
+    except Exception:  # noqa: BLE001 - an application log filter; the hooks must not raise
+        pass
+
+
+_EVENT_ID_RE = re.compile(r"[0-9a-f]{32}")
+_PLACEHOLDER_MESSAGE = (
+    "observe_kit: an error event could not be sanitized and was replaced by this one"
+)
+
+
+def _placeholder_event(event_id: Any, environment: str) -> Dict[str, Any]:
+    """An error event standing in for one that could not be sanitized.
+
+    Built from constants, the time and the ``init_sentry()`` environment only. The one
+    value taken from the failed event is its ID, and only if it has the ID format.
+    """
+    if not (isinstance(event_id, str) and _EVENT_ID_RE.fullmatch(event_id)):
+        event_id = uuid.uuid4().hex
+    return {
+        "event_id": event_id,
+        "timestamp": format_timestamp(datetime.now(timezone.utc)),
+        "platform": "python",
+        "level": "error",
+        "environment": environment,
+        "message": _PLACEHOLDER_MESSAGE,
+        "fingerprint": ["observe_kit.sanitize_failure"],
+    }
 
 
 _HELD = object()  # inert placeholder the multi-pass phases skip over
@@ -3026,16 +3126,21 @@ def init_sentry(
             and whatever it returns is then scrubbed, so data it adds is covered.
             The event it gets is not raw: the SDK's ``EventScrubber`` has already
             run, and data built from log records is already cleaned (see below);
-            Observe Kit has not scrubbed the rest yet. In the returned event, a
-            cycle, very deep or very large data and values that are not JSON types
-            become ``[Filtered]``. Returning ``None`` (or a non-dict) drops the
-            event, as does raising.
+            Observe Kit has not scrubbed the rest yet. In the returned event, a value
+            that is not a JSON type is sent as the SDK's serializer would show it
+            (``__sentry_repr__``, ``datetime`` format, ``repr()``), then scrubbed;
+            cycles and very deep or very large data become ``[Filtered]``. Returning
+            ``None`` (or a non-dict) drops the event, as does raising.
         pii_level: Optional PII level for Sentry. If None, uses per-sink PII configuration.
         include_local_variables: Send stack-frame local variables with events. Off by
             default: they hold arbitrary application data, and key-based scrubbing
             cannot recognise all of it (a name in a variable called ``full_name``).
             When on, the usual PII scrubbing still applies, which does not redact
             every sensitive value (e.g. names, or a secret inside a string).
+
+    If scrubbing an error event fails, an event without its data or attachments is
+    sent in its place; a transaction or check-in is dropped. These failures, and a
+    raising ``before_send``, are logged as a rate-limited warning that Sentry ignores.
 
     Unless the Sentry level is ``NONE``, breadcrumbs and events created by the SDK
     from log records first get the log record sanitization, at the stricter of the
@@ -3083,27 +3188,43 @@ def init_sentry(
     def _scrub(event: Dict[str, Any], hint: Optional[Dict[str, Any]]) -> Dict[str, Any]:
         return scrub_event(event, hint, pii_level, hash_salt, extra_drop, extra_mask, extra_hash)
 
-    # Neither hook may raise. On any failure the event is dropped, never sent raw.
-    # No logging here: it could create another event, and the error can hold a secret.
+    # Neither hook may raise, and a failure must never send data that was not scrubbed.
     def _before_send(
         event: Dict[str, Any], hint: Optional[Dict[str, Any]]
     ) -> Optional[Dict[str, Any]]:
+        # Read first: the user hook may change the event it was given.
+        event_id, is_error = event.get("event_id"), event.get("type") is None
+        result: Any = event
+        if before_send is not None:
+            try:
+                result = before_send(event, hint)
+            except Exception as error:  # noqa: BLE001
+                _warn_failure("before_send hook", error, "the event was dropped")
+                return None
+            if not isinstance(result, dict):
+                return None
         try:
             if before_send is not None:
-                result = before_send(event, hint)
-                if not isinstance(result, dict):
-                    return None
-                event = _detached_json(result)
-            return _scrub(event, hint)
-        except Exception:  # noqa: BLE001
-            return None
+                result = _detached_json(result)
+            return _scrub(result, hint)
+        except Exception as error:  # noqa: BLE001
+            if not is_error:  # such as a cron check-in
+                _warn_failure("event scrubbing", error, "the event was dropped")
+                return None
+            if hint is not None:
+                hint["attachments"] = []  # the SDK reads them from here, after this hook
+            _warn_failure(
+                "event scrubbing", error, "a placeholder without the event's data replaced it"
+            )
+            return _placeholder_event(event_id, environment)
 
     def _before_send_transaction(
         event: Dict[str, Any], hint: Optional[Dict[str, Any]]
     ) -> Optional[Dict[str, Any]]:
         try:
             return _scrub(event, hint)
-        except Exception:  # noqa: BLE001
+        except Exception as error:  # noqa: BLE001
+            _warn_failure("transaction scrubbing", error, "the transaction was dropped")
             return None
 
     integrations: List[Integration] = [DjangoIntegration()]
