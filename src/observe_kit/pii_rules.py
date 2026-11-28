@@ -372,7 +372,8 @@ def marked_digests() -> Iterator[None]:
 def _hash_value(value: str, salt: str = "") -> str:
     if isinstance(value, _Digest):
         return value
-    digest = hashlib.sha256((salt + value).encode("utf-8")).hexdigest()
+    # surrogatepass: a lone surrogate (valid in a JSON body) must not raise.
+    digest = hashlib.sha256((salt + value).encode("utf-8", "surrogatepass")).hexdigest()
     return _Digest(digest) if _mark_digests.get() else digest
 
 
