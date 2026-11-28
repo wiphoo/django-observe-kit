@@ -44,7 +44,7 @@ When `INSTALLED_APPS` includes `observe_kit`, `ObserveKitConfig.ready()` auto-ca
 |---|---|---|---|---|
 | `LOG_LEVEL` | `str` | `"INFO"` | `LOG_LEVEL` | Python logging level. Uppercased automatically. |
 
-The OpenTelemetry log handler does not export records logged while telemetry is being exported (such as `urllib3` request lines and exporter errors), which prevents an export loop at `DEBUG`. See [log record sanitization](pii.md#log-record-sanitization-logs-sink) for what else this skips.
+The OpenTelemetry log handler does not export records logged while telemetry is being exported (such as `urllib3` request lines and exporter errors), which prevents the direct export loop at `DEBUG` (with Sentry and a failing collector an [indirect loop remains](pii.md#log-record-sanitization-logs-sink)). See [log record sanitization](pii.md#log-record-sanitization-logs-sink) for what else this skips.
 
 ### Sentry
 
