@@ -128,6 +128,7 @@ def test_audit_with_tenant_from_request(request_factory: RequestFactory) -> None
 
 def test_audit_with_remote_addr_from_request(request_factory: RequestFactory) -> None:
     """Test audit extracts remote_addr from request.META."""
+    from observe_kit.audit.models import AuditLog
     from observe_kit.audit.utils import audit
     from observe_kit.context import RequestContext, reset_request_context, set_request_context
 
@@ -137,7 +138,7 @@ def test_audit_with_remote_addr_from_request(request_factory: RequestFactory) ->
 
     request = request_factory.get("/", REMOTE_ADDR="192.168.1.100")
 
-    with patch("observe_kit.audit.models.AuditLog") as mock_audit_log:
+    with patch("observe_kit.audit.models.AuditLog", _meta=AuditLog._meta) as mock_audit_log:
         mock_entry = Mock()
         mock_entry.id = 1
         mock_audit_log.objects.create.return_value = mock_entry
@@ -150,6 +151,7 @@ def test_audit_with_remote_addr_from_request(request_factory: RequestFactory) ->
 
 def test_audit_with_user_agent_from_request(request_factory: RequestFactory) -> None:
     """Test audit extracts user_agent from request.META."""
+    from observe_kit.audit.models import AuditLog
     from observe_kit.audit.utils import audit
     from observe_kit.context import RequestContext, reset_request_context, set_request_context
 
@@ -159,7 +161,7 @@ def test_audit_with_user_agent_from_request(request_factory: RequestFactory) -> 
 
     request = request_factory.get("/", HTTP_USER_AGENT="test-agent/1.0")
 
-    with patch("observe_kit.audit.models.AuditLog") as mock_audit_log:
+    with patch("observe_kit.audit.models.AuditLog", _meta=AuditLog._meta) as mock_audit_log:
         mock_entry = Mock()
         mock_entry.id = 1
         mock_audit_log.objects.create.return_value = mock_entry
@@ -174,6 +176,7 @@ def test_audit_hashes_remote_addr_and_user_agent_at_sensitive(
     request_factory: RequestFactory,
 ) -> None:
     """At audit=SENSITIVE the client IP / user-agent columns are hashed, not raw."""
+    from observe_kit.audit.models import AuditLog
     from observe_kit.audit.utils import audit
     from observe_kit.context import RequestContext, reset_request_context, set_request_context
     from observe_kit.pii_rules import PiiConfig, get_pii_config, set_pii_config
@@ -187,7 +190,7 @@ def test_audit_hashes_remote_addr_and_user_agent_at_sensitive(
     previous = get_pii_config()
     set_pii_config(PiiConfig(levels={"audit": "SENSITIVE"}))
     try:
-        with patch("observe_kit.audit.models.AuditLog") as mock_audit_log:
+        with patch("observe_kit.audit.models.AuditLog", _meta=AuditLog._meta) as mock_audit_log:
             mock_entry = Mock()
             mock_entry.id = 1
             mock_audit_log.objects.create.return_value = mock_entry
@@ -212,6 +215,7 @@ def test_audit_column_rules_honor_db_column_names(request_factory: RequestFactor
     """
     from django.test import override_settings
 
+    from observe_kit.audit.models import AuditLog
     from observe_kit.audit.utils import audit
     from observe_kit.context import RequestContext, reset_request_context, set_request_context
 
@@ -224,7 +228,7 @@ def test_audit_column_rules_honor_db_column_names(request_factory: RequestFactor
     with override_settings(
         OBSERVE_KIT={"EXTRA_DROP_HEADERS": ["remote_addr"], "EXTRA_MASK_FIELDS": ["user_agent"]}
     ):
-        with patch("observe_kit.audit.models.AuditLog") as mock_audit_log:
+        with patch("observe_kit.audit.models.AuditLog", _meta=AuditLog._meta) as mock_audit_log:
             mock_entry = Mock()
             mock_entry.id = 1
             mock_audit_log.objects.create.return_value = mock_entry

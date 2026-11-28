@@ -1,6 +1,8 @@
 from __future__ import annotations
 
 import logging
+import math
+import re
 from typing import TYPE_CHECKING, Any, Dict, Optional
 
 from ..conf import BODY_SECRET_KEYS, PII_SINK_AUDIT
@@ -18,6 +20,22 @@ if TYPE_CHECKING:
 
 logger = logging.getLogger(__name__)
 
+# NUL and lone surrogates: PostgreSQL stores neither, in text or in jsonb.
+_UNSTORABLE_RE = re.compile("[\x00\ud800-\udfff]")
+
+
+def _storable(node: Any) -> Any:
+    """Replace what the database would reject, so that it cannot cost the audit row."""
+    if isinstance(node, str):
+        return _UNSTORABLE_RE.sub("\ufffd", node)
+    if isinstance(node, dict):
+        return {_storable(key): _storable(value) for key, value in node.items()}
+    if isinstance(node, (list, tuple)):
+        return [_storable(item) for item in node]
+    if isinstance(node, float) and not math.isfinite(node):
+        return str(node)  # JSON has no NaN / Infinity
+    return node
+
 
 def audit(
     actor: Optional[AbstractUser] = None,
@@ -29,6 +47,12 @@ def audit(
     after: Optional[Dict[str, Any]] = None,
 ) -> "AuditLog":
     """Create an immutable audit log entry.
+
+    So that request data cannot cost the row, NUL and lone surrogates in
+    ``extra`` / ``before`` / ``after`` / ``remote_addr`` / ``user_agent`` are
+    stored as U+FFFD, non-finite floats as strings, and the last two are cut to
+    their column length. ``action``, ``tenant_id`` and ``object_id`` identify
+    the record and are never altered: the database may reject an invalid one.
 
     Args:
         actor: The user performing the action.
@@ -125,6 +149,13 @@ def audit(
     if after is not None:
         sanitised_extra["_after"] = _sanitize(after)
 
+    # Cut only now, after every mask / hash rule has seen the whole value.
+    def _fit(column: str, value: Optional[str]) -> Optional[str]:
+        if value is None:
+            return None
+        max_length = AuditLog._meta.get_field(column).max_length
+        return str(_storable(str(value)))[:max_length]
+
     entry: AuditLog = AuditLog.objects.create(
         actor=actor,
         action=action,
@@ -132,9 +163,9 @@ def audit(
         object_id=str(getattr(obj, "pk", None) or getattr(obj, "id", None) or "") or None,
         tenant_id=str(tenant_id) if tenant_id else None,
         trace_id=trace_id,
-        remote_addr=remote_addr,
-        user_agent=user_agent,
-        extra=sanitised_extra,
+        remote_addr=_fit("remote_addr", remote_addr),
+        user_agent=_fit("user_agent", user_agent),
+        extra=_storable(sanitised_extra),
     )
     AUDIT_EVENTS.labels(tenant=guard_tenant_label(str(tenant_id) if tenant_id else None)).inc()
     logger.info(
