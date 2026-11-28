@@ -1,7 +1,8 @@
 # Django Observe Kit
 
 [![CI](https://github.com/wiphoo/django-observe-kit/actions/workflows/ci.yml/badge.svg)](https://github.com/wiphoo/django-observe-kit/actions/workflows/ci.yml)
-[![Python 3.10+](https://img.shields.io/badge/python-3.10+-blue.svg)](https://www.python.org/downloads/)
+[![PyPI](https://img.shields.io/pypi/v/django-observe-kit.svg)](https://pypi.org/project/django-observe-kit/)
+[![Python versions](https://img.shields.io/pypi/pyversions/django-observe-kit.svg)](https://pypi.org/project/django-observe-kit/)
 [![Django 5.2+](https://img.shields.io/badge/django-5.2+-green.svg)](https://www.djangoproject.com/)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](https://github.com/wiphoo/django-observe-kit/blob/main/LICENSE)
 
@@ -42,6 +43,7 @@ Read all [known limitations](https://github.com/wiphoo/django-observe-kit/blob/m
 
 - Python 3.10 or later
 - Django 5.2 or later and Django REST framework 3.16 or later (installed as a dependency)
+- Keep Django and Django REST framework on the latest patch release of your series. These minimums are not security recommendations: they allow releases with known security advisories. Follow [Django's security releases](https://www.djangoproject.com/weblog/) and the [DRF release notes](https://www.django-rest-framework.org/community/release-notes/)
 - `sentry-sdk` 2.x only (`>=2.66.1,<3`, installed as a dependency)
 - For the `wagtail` extra, Python 3.11.5 or later is recommended: older interpreters resolve [releases with security advisories](https://github.com/wiphoo/django-observe-kit/blob/main/docs/pii.md#wagtail-extra-on-older-python)
 
