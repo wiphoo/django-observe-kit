@@ -4,6 +4,10 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+### Added
+
+- Django 4.2.30 is supported again, for compatibility only: `Django>=4.2.30,!=5.0.*,!=5.1.*`. Django 5.0 and 5.1 remain unsupported. CI runs the unit suite on Django 4.2, 5.2, 6.0 and 6.1. **Django 4.2 is end-of-life (2026-04-07), and Django 4.2.30 and the newest Django REST framework that runs on it (3.17.2) have [security advisories with no fix](https://github.com/wiphoo/django-observe-kit/blob/main/SECURITY.md#django-42), including high severity ones. Use Django 5.2 or later.** The `wagtail` extra still needs Django 5.2 or later. Projects on Django 5.2 or later are not affected: resolvers still select current Django REST framework releases.
+
 ### Security
 
 - Above the `NONE` level, Sentry events now redact [listed credential names](https://github.com/wiphoo/django-observe-kit/blob/main/docs/pii.md#data-you-attach-to-sentry-yourself) in data the application attaches (`extra` including top-level `access_token` / `refresh_token` / `signature`, contexts, tags, user, breadcrumb and span data, `logentry.params`, stack-frame variables, and what a `before_send` hook adds). In 0.1.0 these were sent raw. The names and rules are those of `audit()`: `code`, `key`, `session` and `sig` are not included, strings are not searched, and active `EXTRA_*` rules apply instead.

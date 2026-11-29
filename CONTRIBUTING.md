@@ -164,7 +164,7 @@ The `main` branch is protected as follows:
 - Pull requests are required — no direct pushes to `main`.
 - Required status checks (each kept up to date with `main` before merging, so no
   stale-green merges): `Lint & Typecheck`, `Unit Tests (Python 3.10/3.11/3.12)`,
-  `Unit Tests (Django 5.2/6.0/6.1)`, `Build & Smoke Test`, `Integration Tests`,
+  `Unit Tests (Django 4.2/5.2/6.0/6.1)`, `Build & Smoke Test`, `Integration Tests`,
   `E2E Tests`, `Security Scan (Trivy)` and `Analyze (Python)`.
 - Squash merges only; merge-commit and rebase merges are disabled.
 - Linear history is required; the PR branch is deleted automatically after merge.
