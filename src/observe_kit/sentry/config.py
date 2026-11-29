@@ -80,6 +80,7 @@ from .scrub.locate import (
     find_url_spans,
     split_url_token,
 )
+from .scrub.merge import withhold
 
 logger = logging.getLogger(__name__)
 
@@ -209,6 +210,10 @@ class _PiiOpts:
     extra_drop: Optional[FrozenSet[str]] = None
     extra_mask: Optional[FrozenSet[str]] = None
     extra_hash: Optional[FrozenSet[str]] = None
+    # Both for ``_scrub_text``: whether it runs the bare-credential pass, and where
+    # the calls nested in the outermost one record that the pass changed their text.
+    bare_pass: bool = True
+    bare_changes: Optional[List[bool]] = field(default=None, compare=False, repr=False)
     # Resolved (built-in | operator-extra) drop/mask/hash sets, computed once per
     # event instead of re-unioning on every string leaf in the before_send walk.
     # Excluded from init/compare/repr; recomputed automatically by ``replace``.
@@ -2158,10 +2163,26 @@ def _scrub_text(text: str, opts: _PiiOpts, depth: int = 0) -> str:
     ``request.url``), plus email addresses — literal or percent-encoded — via
     :func:`_mask_emails`. Other patterns (phone/SSN) are too false-positive-prone
     to detect in bare prose and are left alone, mirroring the key-based model.
+
+    Bare ``name=value`` credentials are redacted *before* the URL passes: those can
+    read a secret as a URL and percent-encode the credential after it. But this
+    rewrites the ``?`` / ``#`` / ``//`` the URL passes go by, so they can then miss
+    what they would hide in the original text. So when the bare pass changes
+    anything, the URL passes also run without it, and whatever that run hides is
+    withheld from the result too (:func:`~.scrub.merge.withhold`). The extra run
+    happens once, at the outermost call, so the work at most doubles.
     """
-    # Before the URL passes: they can read a secret as a URL and percent-encode the
-    # credential after it. It leaves the pairs of URL queries to them.
-    text = redact_bare_credentials(text)
+    if opts.bare_pass and opts.bare_changes is None:
+        changes: List[bool] = []
+        scrubbed = _scrub_text(text, replace(opts, bare_changes=changes), depth)
+        if not changes:
+            return scrubbed
+        return withhold(text, scrubbed, _scrub_text(text, replace(opts, bare_pass=False), depth))
+    if opts.bare_changes is not None:
+        redacted = redact_bare_credentials(text)  # leaves URL query pairs to the URL passes
+        if redacted != text:
+            opts.bare_changes.append(True)
+            text = redacted
     # Prefixed first: the encoded pass emits decoded ``redirect:/s?tok=...`` text that
     # a later prefixed pass would scrub (and hash) a second time.
     text, owned = _scrub_prefixed_urls(text, opts, depth)
