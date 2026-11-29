@@ -113,9 +113,9 @@ def test_ambiguous_names_are_only_redacted_in_query_context(key: str) -> None:
     assert out["tags"] == {key: "abc123"}
 
 
-def test_dict_keys_outside_request_data_are_left_alone() -> None:
+def test_dict_keys_outside_request_data_are_redacted_by_name() -> None:
     out = config.scrub_event({"extra": {"token": "abc123"}, "contexts": {"c": {"secret": "x1"}}})
-    assert out == {"extra": {"token": "abc123"}, "contexts": {"c": {"secret": "x1"}}}
+    assert out == {"extra": {"token": "[Filtered]"}, "contexts": {"c": {"secret": "[Filtered]"}}}
 
 
 def test_empty_and_unrelated_values_are_unchanged() -> None:

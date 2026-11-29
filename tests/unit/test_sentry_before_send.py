@@ -168,6 +168,12 @@ def test_credentials_added_by_user_hook_are_redacted_and_hashed_once() -> None:
 
 
 @pytest.mark.parametrize("hook", [None, lambda event, hint: event])
-def test_raising_scrubber_drops_the_event(hook: Optional[Callable[..., Any]]) -> None:
+def test_raising_scrubber_never_sends_the_event(hook: Optional[Callable[..., Any]]) -> None:
     with patch("observe_kit.sentry.config.scrub_event", side_effect=RuntimeError("boom")):
-        assert _send(_event(), hook) == []
+        (sent,) = _send(_event(), hook)
+
+    # A placeholder with none of the event's data.
+    assert "could not be sanitized" in sent["message"]
+    assert not {"request", "user"} & set(sent)
+    for raw in ("alice@example.com", "s3cret", "203.0.113.7"):
+        assert raw not in str(sent)
