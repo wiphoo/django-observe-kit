@@ -155,7 +155,7 @@ Limits:
 
 ## What your `before_send` hook may add
 
-At any Sentry level above `NONE`, the result of a `before_send` hook passed to `init_sentry()` may hold only these. Everything is scrubbed as usual, including redaction by credential name. This is about what is in the hook's result: what you attach before it (`set_extra` and so on) is serialized by the Sentry SDK as before, including its `repr()` of objects.
+At every Sentry level, `NONE` included, the result of a `before_send` hook passed to `init_sentry()` may hold only these. Above `NONE`, everything is then scrubbed as usual, including redaction by credential name. This is about what is in the hook's result: what you attach before it (`set_extra` and so on) is serialized by the Sentry SDK as before, including its `repr()` of objects.
 
 | In the hook's result | Sent as |
 |---|---|
@@ -261,7 +261,7 @@ The same request can land in `logs` and `sentry` at the same time with different
 
 ## Known limitations
 
-Scrubbing works on field names and recognisable patterns. Treat it as a safety net, not a guarantee, and keep secrets out of what you send. The following are **not** protected, checked with default settings in 0.1.0 and updated for the unreleased changes.
+Scrubbing works on field names and recognisable patterns. Treat it as a safety net, not a guarantee, and keep secrets out of what you send. The following are **not** protected, checked with default settings in 0.1.0 and updated for 0.1.1.
 
 ### Tracing
 
