@@ -18,6 +18,7 @@ import datetime
 import decimal
 import enum
 import logging
+import re
 import threading
 import traceback
 import types
@@ -31,6 +32,7 @@ from django.db.models.query import QuerySet
 from .conf import BODY_REDACTED, BODY_SECRET_KEYS, PII_SINK_LOGS, cgi_header_name
 from .pii_rules import PiiLevel, get_pii_config, sanitize_body
 from .sentry.config import _PiiOpts, _scrub_query_string, _scrub_text
+from .sentry.scrub.bare_credentials import redact_bare_credentials
 from .sentry.scrub.emails import _dedupe_masked_key
 from .settings import get_observe_kit_settings
 
@@ -49,7 +51,8 @@ _PLACEHOLDER = f"{BODY_REDACTED} observe_kit: log record could not be sanitized"
 _PLACEHOLDER_FIELDS = LOG_RECORD_CORE_FIELDS - {
     "msg", "args", "exc_info", "exc_text", "stack_info", "message", "asctime",
 }  # fmt: skip
-# Every vector ``_scrub_text`` handles needs one of these, so other strings skip it.
+# Every vector ``_scrub_text`` handles needs one of these, or is a bare ``name=value``
+# credential; other strings skip it.
 _SCRUB_TRIGGERS = ("@", "?", "#", "%", "//")
 _MAX_DEPTH = 50
 # Entries and items copied per record and output. Bounds shared references and dense
@@ -60,6 +63,48 @@ _SCALARS = (
     datetime.date, datetime.time, datetime.timedelta,
 )  # fmt: skip
 _state = threading.local()
+_SURROGATE_RE = re.compile("[\ud800-\udfff]")
+
+
+def replace_surrogates(node: Any) -> Any:
+    """``node`` with lone surrogates as U+FFFD, in strings, mappings and sequences.
+
+    UTF-8 cannot encode them, so one would fail the OTLP export of its whole batch.
+    Containers are copied, never changed. Mapping keys become strings, as the OTLP
+    encoder sends them: a copied tuple key would be an unhashable list. Keys that
+    then collide are numbered, so no entry is lost.
+
+    Never raises: a value it cannot walk (such as extremely deep nesting) is
+    returned unchanged. This also runs at ``NONE``, inside the caller's log call.
+    """
+    try:
+        return _replace_surrogates(node, set())
+    except Exception:  # noqa: BLE001 - the cleaning must not break the application
+        return node
+
+
+def _replace_surrogates(node: Any, path: set[int]) -> Any:
+    if isinstance(node, str):
+        return _SURROGATE_RE.sub("\ufffd", node)
+    if isinstance(node, (bytes, bytearray)) or not isinstance(node, (Mapping, Sequence)):
+        return node
+    if id(node) in path:
+        return node  # a cycle
+    path.add(id(node))
+    try:
+        if not isinstance(node, Mapping):
+            return [_replace_surrogates(item, path) for item in node]
+        result: Dict[str, Any] = {}
+        suffixes: Dict[str, int] = {}
+        for key, value in node.items():
+            try:
+                name = _SURROGATE_RE.sub("\ufffd", str(key))
+            except Exception:  # noqa: BLE001 - a broken __str__ must not lose the record
+                name = BODY_REDACTED
+            result[_dedupe_masked_key(result, name, suffixes)] = _replace_surrogates(value, path)
+        return result
+    finally:
+        path.discard(id(node))
 
 
 def render_text(value: Any) -> str:
@@ -200,7 +245,7 @@ class _Scrubber:
     def text(self, value: str, opts: Optional[_PiiOpts] = None) -> str:
         """Mask emails and scrub URLs (credential query values, userinfo) in free text."""
         if not any(trigger in value for trigger in _SCRUB_TRIGGERS):
-            return value
+            return redact_bare_credentials(value)
         return _scrub_text(value, opts or self.text_opts)
 
     def leaves(self, node: Any) -> Any:

@@ -66,6 +66,7 @@ from ..pii_rules import (
     sanitize_query_params,
 )
 from ..pii_rules import _is_pair_list as _pii_is_pair_list
+from .scrub.bare_credentials import redact_bare_credentials
 from .scrub.constants import REDACTED
 from .scrub.decode import bounded_unquote as _bounded_unquote
 from .scrub.decode import decode_scan, still_encoded, unquote_n
@@ -2158,6 +2159,9 @@ def _scrub_text(text: str, opts: _PiiOpts, depth: int = 0) -> str:
     :func:`_mask_emails`. Other patterns (phone/SSN) are too false-positive-prone
     to detect in bare prose and are left alone, mirroring the key-based model.
     """
+    # Before the URL passes: they can read a secret as a URL and percent-encode the
+    # credential after it. It leaves the pairs of URL queries to them.
+    text = redact_bare_credentials(text)
     # Prefixed first: the encoded pass emits decoded ``redirect:/s?tok=...`` text that
     # a later prefixed pass would scrub (and hash) a second time.
     text, owned = _scrub_prefixed_urls(text, opts, depth)
