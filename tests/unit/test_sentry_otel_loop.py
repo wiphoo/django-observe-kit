@@ -29,7 +29,14 @@ import logging, sys
 import sentry_sdk
 from opentelemetry._logs import get_logger_provider
 
-endpoint, dsn, rounds = sys.argv[1:]
+endpoint, dsn, rounds, scrubbing = sys.argv[1:]
+if scrubbing == "fails":
+    from observe_kit.sentry import config
+
+    def broken(*args, **kwargs):
+        raise RuntimeError("scrubbing failed")
+
+    config.scrub_event = broken
 logging.basicConfig(level="DEBUG", format="%(threadName)s %(name)s %(message)s")
 
 from observe_kit import init_tracing
@@ -109,8 +116,9 @@ def failing_collector(request: pytest.FixtureRequest) -> Iterator[str]:
         yield f"http://127.0.0.1:{port}"
 
 
+@pytest.mark.parametrize("scrubbing", ["works", "fails"])
 def test_failing_collector_does_not_keep_sending_sentry_events(
-    failing_collector: str, sentry_server: tuple[str, list[dict[str, Any]]]
+    failing_collector: str, sentry_server: tuple[str, list[dict[str, Any]]], scrubbing: str
 ) -> None:
     dsn, events = sentry_server
     env = {k: v for k, v in os.environ.items() if not k.startswith(("OTEL_", "DJANGO_", "SENTRY_"))}
@@ -120,7 +128,7 @@ def test_failing_collector_does_not_keep_sending_sentry_events(
     env["PYTHONPATH"] = os.pathsep.join(p for p in sys.path if p)
 
     result = subprocess.run(
-        [sys.executable, "-c", _APP, failing_collector, dsn, str(_ROUNDS)],
+        [sys.executable, "-c", _APP, failing_collector, dsn, str(_ROUNDS), scrubbing],
         env=env,
         capture_output=True,
         text=True,
@@ -128,10 +136,17 @@ def test_failing_collector_does_not_keep_sending_sentry_events(
     )
 
     assert result.returncode == 0, result.stderr
+    # Other handlers still receive what Sentry's thread logs while sending.
+    assert "sentry-sdk.BackgroundWorker urllib3.connectionpool" in result.stderr
+    if scrubbing == "fails":
+        # Both events become placeholders. The warning about it is logged on the
+        # thread that captured the event, not on the skipped sender thread.
+        assert [e["fingerprint"] for e in events] == [["observe_kit.sanitize_failure"]] * 2
+        assert "MainThread observe_kit.sentry.config.failures" in result.stderr
+        assert "sentry-sdk.BackgroundWorker observe_kit" not in result.stderr
+        return
     loggers = [event.get("logger", "") for event in events]
     # The application's error and the genuine export failure still reach Sentry, once.
     assert loggers.count("app") == 1, loggers
     assert len([n for n in loggers if n.startswith("opentelemetry")]) == 1, loggers
     assert len(loggers) == 2, loggers
-    # Other handlers still receive what Sentry's thread logs while sending.
-    assert "sentry-sdk.BackgroundWorker urllib3.connectionpool" in result.stderr

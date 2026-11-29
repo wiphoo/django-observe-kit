@@ -107,6 +107,28 @@ def test_sentry_event_text_is_redacted() -> None:
     assert scrubbed["logentry"]["message"] == "token=%s"
 
 
+def test_attached_strings_follow_the_documented_places() -> None:
+    event = {
+        "extra": {"note": "token=s3cr3t", "message": "token=s3cr3t"},
+        "breadcrumbs": {"values": [{"message": "token=s3cr3t", "data": {"n": "token=x"}}]},
+    }
+
+    scrubbed = scrub_event(event, None, PiiLevel.BASIC)
+
+    assert scrubbed["extra"] == {"note": "token=s3cr3t", "message": "token=REDACTED"}
+    (crumb,) = scrubbed["breadcrumbs"]["values"]
+    assert crumb == {"message": "token=REDACTED", "data": {"n": "token=x"}}
+
+
+def test_filtered_values_are_left_as_filtered() -> None:
+    event = {"message": "token=[Filtered] password=[Filtered]", "extra": {"token": "abc"}}
+
+    scrubbed = scrub_event(event, None, PiiLevel.BASIC)
+
+    assert scrubbed["message"] == "token=[Filtered] password=[Filtered]"
+    assert scrubbed["extra"] == {"token": "[Filtered]"}
+
+
 def test_none_level_leaves_it() -> None:
     set_pii_config(PiiConfig(levels={"logs": "NONE", "otel": "NONE"}))
 
