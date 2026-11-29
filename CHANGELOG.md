@@ -20,6 +20,11 @@ All notable changes to this project will be documented in this file.
 - A lone surrogate character (such as `\ud800`) in a log message or `%` argument no longer makes the OTLP export of its whole batch fail. Observe Kit replaces lone surrogates with U+FFFD in the log records its OpenTelemetry handler exports and in the data it writes to spans, at every PII level. Other handlers still receive the original record.
 - With the root log level at `DEBUG`, Sentry enabled and a failing collector, an idle process no longer keeps sending Sentry error events. The OpenTelemetry log handler now skips records logged on the thread `sentry-sdk` sends from, such as its `urllib3` lines; other handlers still receive them. Export errors and application errors still reach Sentry.
 
+### Changed
+
+- CI also runs the unit suite against Django 6.0.
+- The README shows the PyPI version and supported Python versions badges, and advises keeping Django and Django REST framework on the latest patch release, because the minimum versions allow releases with security advisories.
+
 ## [0.1.0] - 2026-11-28
 
 First release.
