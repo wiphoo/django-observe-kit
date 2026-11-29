@@ -2159,13 +2159,15 @@ def _scrub_text(text: str, opts: _PiiOpts, depth: int = 0) -> str:
     :func:`_mask_emails`. Other patterns (phone/SSN) are too false-positive-prone
     to detect in bare prose and are left alone, mirroring the key-based model.
     """
+    # Before the URL passes: they can read a secret as a URL and percent-encode the
+    # credential after it. It leaves the pairs of URL queries to them.
+    text = redact_bare_credentials(text)
     # Prefixed first: the encoded pass emits decoded ``redirect:/s?tok=...`` text that
     # a later prefixed pass would scrub (and hash) a second time.
     text, owned = _scrub_prefixed_urls(text, opts, depth)
     text = _scrub_hidden_encoded_urls(text, opts, depth, owned)
     text = _scrub_located_urls(text, opts, depth)
     text = _scrub_encoded_pair_queries(text, opts, depth)
-    text = redact_bare_credentials(text)
     return cast(str, _mask_emails(text))
 
 

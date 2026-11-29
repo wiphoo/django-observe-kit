@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import logging
+import random
 import time
 from collections.abc import Iterator
 
@@ -86,6 +87,117 @@ def test_other_text_is_left_alone(scrub, text: str) -> None:
     assert scrub(text) == text
 
 
+@SCRUBBERS
+@pytest.mark.parametrize(
+    "text",
+    [
+        # A ``?`` / ``#`` inside a handled value says nothing about what follows it.
+        'token="abc?def";password=hunter2',
+        "token='abc#def';password=hunter2",
+        'token="abc?def"&password=hunter2',
+        'token="a b?c"&password=hunter2',
+        'token="/cb?x";password=hunter2;secret="a#b"&api_key=hunter2',
+        # Nor does one in any other quoted value, or in what is left of a cut-off one.
+        'note="x?y"&password=hunter2',
+        'client_secret="x?y";password=hunter2',
+        "token=a<b?c;password=hunter2",
+        # Only ``?`` / ``&`` start a pair the URL scrubbing owns.
+        "GET https://h/p?a=1;password=hunter2",
+        "GET https://h/p#f,password=hunter2",
+        "GET /p#f&token=x&password=hunter2",
+        "(https://h/p?a=1)password=hunter2",
+        'url "https://h/p?a=1"&password=hunter2',
+        # Every separator a credential can follow.
+        'token="abc?def"|password=hunter2',
+        'token="abc?def")password=hunter2',
+        'token="abc?def"]password=hunter2',
+        'token="abc?def"}password=hunter2',
+        # Unterminated quotes, and a quoted value right after another one.
+        'token="hunter2?def;x',
+        "token='hunter2#def",
+        'token="abc?def;password=hunter2',
+        "token=abc;password='hunter2'",
+        'token="abc;password="hunter2"',
+        'token="abc password="hunter2"',
+        # A pair left to the URL scrubbing does not swallow the ones after it.
+        "GET /p?a=1&token=x;password=hunter2",
+        "https://h/p#f&token=a://h/p?q=b;password=hunter2?c",
+    ],
+)
+def test_no_secret_survives_a_chain(scrub, text: str) -> None:
+    assert "hunter2" not in scrub(text)
+
+
+# (opening, closing) around a value, and what the value holds between its two markers.
+_WRAPPERS = [("", ""), ('"', '"'), ("'", "'"), ('"', ""), ("'", "")]
+_INSIDE = ["", "?", "#", "://h/p?q=", "/a?b/", "?;,|", "#)]}", ":?="]
+# Only a closed quote keeps these in the value; elsewhere they end it (documented).
+_INSIDE_QUOTES_ONLY = [" ?", "&?", "<#> ?"]
+_SEPARATORS = [";", ",", "|", ")", "]", "}", "&", " ", "; ", ";|", ") ", ":", "?", "\n"]
+_PREFIXES = [
+    "",
+    "error: ",
+    "GET /p ",
+    "GET https://h/p;",
+    "GET https://h/p?a=1 ",
+    "GET https://h/p?a=1;",
+    "GET https://h/p#f,",
+    'note="a?b" ',
+    'note="a?b"&',
+    'url "https://h/p?a=1";',
+]
+
+
+def _chain(rng: random.Random) -> tuple[str, list[str]]:
+    """Two to four credentials in a row, and the fragments that must not survive."""
+    text, secrets = rng.choice(_PREFIXES), []
+    for number in range(rng.randint(2, 4)):
+        opening, closing = rng.choice(_WRAPPERS)
+        if number:
+            text += rng.choice(_SEPARATORS)
+        inside = rng.choice(_INSIDE + (_INSIDE_QUOTES_ONLY if closing else []))
+        # Documented: an unquoted ``?name=`` / ``&name=`` value in a URL query belongs
+        # to the URL scrubbing, which (as before) can leave some or all of a value
+        # holding a raw delimiter or URL.
+        owned = not opening and "?" in text and text.endswith(("?", "&"))
+        if owned and (set(inside) & set("#;,|)]}") or "://" in inside):
+            inside = ""
+        markers = [f"zq{number}a", f"zq{number}b"]
+        name = rng.choice(["token", "password", "api_key", "Secret", "access_token"])
+        text += f"{name}={opening}{markers[0]}{inside}{markers[1]}{closing}"
+        secrets += markers
+    return text, secrets
+
+
+@SCRUBBERS
+def test_no_secret_survives_generated_chains(scrub) -> None:
+    rng = random.Random(288)
+    leaks = []
+    for _ in range(4000):
+        text, secrets = _chain(rng)
+        out = scrub(text)
+        if any(secret in out for secret in secrets):
+            leaks.append((text, out))
+
+    assert not leaks, f"{len(leaks)} leaks, such as {sorted(leaks, key=lambda x: len(x[0]))[:8]}"
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "GET /cb?a=1&password=s3cr3t",
+        "GET /cb?password=s3cr3t&token=s3cr3t",
+        'GET https://h/cb?next=ok&password=s3cr3t "end" token="a?b"',
+        'token="a?b" GET /cb?password=s3cr3t',
+        'token="a?b";/cb?a=1&password=s3cr3t',
+    ],
+)
+def test_operator_rules_on_url_queries_are_unchanged(text: str) -> None:
+    opts = _PiiOpts(level=PiiLevel.BASIC, extra_mask=frozenset({"password"}))
+
+    assert "password=s3%2A%2A%2A" in _scrub_text(text, opts)
+
+
 def test_operator_rule_in_a_url_still_wins() -> None:
     opts = _PiiOpts(level=PiiLevel.BASIC, extra_mask=frozenset({"password"}))
 
@@ -136,7 +248,19 @@ def test_none_level_leaves_it() -> None:
 
 
 @pytest.mark.parametrize(
-    "unit", ["&token=a", " token=a", "token='", "?token=a", "password=....", "x?"]
+    "unit",
+    [
+        "&token=a",
+        " token=a",
+        "token='",
+        "?token=a",
+        "password=....",
+        "x?",
+        'token="a?b";password=x',
+        ';token="a',
+        "?a&token=a;password='",
+        ';password=a"',
+    ],
 )
 def test_large_input_stays_linear(unit: str) -> None:
     text = unit * 40_000
