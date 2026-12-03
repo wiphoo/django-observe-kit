@@ -23,7 +23,7 @@ import threading
 import traceback
 import types
 import uuid
-from collections.abc import Mapping, Sequence, Set, ValuesView
+from collections.abc import ItemsView, Mapping, Sequence, Set, ValuesView
 from dataclasses import replace
 from typing import Any, Callable, Dict, Optional, Tuple
 
@@ -192,6 +192,8 @@ def _plain(value: Any, walk: _Walk) -> Any:
                 for f in dataclasses.fields(value)
                 if f.repr and hasattr(value, f.name)
             }
+        if isinstance(value, ItemsView):
+            value = dict(value)  # a dict's items are a mapping, not a positional pair list
         if isinstance(value, Mapping):
             if hasattr(value, "lists"):
                 walk.hidden = True  # a multi-value dict: ``.items()`` is the last value only

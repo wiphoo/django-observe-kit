@@ -40,7 +40,7 @@ def _payload() -> dict[str, Any]:
         "Token": SECRET,
         "nested": {"API_KEY": SECRET, "list": [{"secret": SECRET}]},
         "tuple": ({"refresh_token": SECRET},),
-        "pairs": [["password", SECRET], ("access_token", SECRET), ["note", "ok"]],
+        "form": [["password", SECRET], ("access_token", SECRET), ["note", "ok"]],
     }
 
 
@@ -54,7 +54,7 @@ def test_default_settings_never_store_credentials(field: str) -> None:
     assert SECRET not in json.dumps(stored)
     data = stored if field == "extra" else stored[f"_{field}"]
     assert data["password"] == "[Filtered]"
-    assert data["pairs"][2] == ["note", "ok"]
+    assert data["form"][2] == ["note", "ok"]
     assert payload == original  # caller objects are never mutated
 
 

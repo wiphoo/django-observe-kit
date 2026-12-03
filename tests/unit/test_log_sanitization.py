@@ -84,7 +84,7 @@ def test_extra_fields_get_credential_redaction_and_field_rules(
         "email": EMAIL,
         "phone": PHONE,
         "password": SECRET,
-        "ctx": {"API_KEY": SECRET, "pairs": [("token", SECRET)], "note": f"mail {EMAIL}"},
+        "ctx": {"API_KEY": SECRET, "form": [("token", SECRET)], "note": f"mail {EMAIL}"},
         "authorization": f"Bearer {SECRET}",
         "_private": {"secret": SECRET},
         "count": 3,
@@ -252,12 +252,12 @@ def test_inactive_hash_rule_does_not_disable_credential_redaction(
         log.info("%(password)s https://h/cb?token=%(password)s", {"password": SECRET})
         log.info(
             "x",
-            extra={"password": SECRET, "nested": {"token": SECRET}, "p": [["password", SECRET]]},
+            extra={"password": SECRET, "nested": {"token": SECRET}, "form": [["password", SECRET]]},
         )
     outputs.assert_clean()
     line = outputs.json_lines()[1]
     assert line["password"] == line["nested"]["token"] == "[Filtered]"
-    assert line["p"] == [["password", "[Filtered]"]]
+    assert line["form"] == [["password", "[Filtered]"]]
 
 
 def test_none_level_leaves_records_as_given(outputs: Outputs, log: logging.Logger) -> None:

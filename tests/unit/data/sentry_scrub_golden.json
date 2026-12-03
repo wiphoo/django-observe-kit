@@ -40,16 +40,7 @@
     "a***@example.com"
    ],
    "db.query.parameter.x": "[Filtered]",
-   "nested": {
-    "list": [
-     "/s?phone=08%2A%2A%2A",
-     3
-    ],
-    "params": {
-     "ip": "192.0.2.1"
-    }
-   },
-   "pairs": [
+   "form": [
     [
      "phone",
      "08***"
@@ -59,6 +50,25 @@
      "/s?phone=08%2A%2A%2A"
     ]
    ],
+   "matrix": [
+    [
+     "authorization",
+     "GET"
+    ],
+    [
+     "phone",
+     "0812345678"
+    ]
+   ],
+   "nested": {
+    "list": [
+     "/s?phone=08%2A%2A%2A",
+     3
+    ],
+    "params": {
+     "ip": "192.0.2.1"
+    }
+   },
    "raw": "a***@example.com",
    "url": "https://[Filtered]@example.com/p?phone=08%2A%2A%2A&next=%2Fs%3Ftoken%3DREDACTED&ip=192.0.2.1"
   },
@@ -172,16 +182,7 @@
     "a***@example.com"
    ],
    "db.query.parameter.x": "[Filtered]",
-   "nested": {
-    "list": [
-     "/s?phone=08%2A%2A%2A",
-     3
-    ],
-    "params": {
-     "ip": "192.0.2.1"
-    }
-   },
-   "pairs": [
+   "form": [
     [
      "phone",
      "08***"
@@ -191,6 +192,25 @@
      "/s?phone=08%2A%2A%2A"
     ]
    ],
+   "matrix": [
+    [
+     "authorization",
+     "GET"
+    ],
+    [
+     "phone",
+     "0812345678"
+    ]
+   ],
+   "nested": {
+    "list": [
+     "/s?phone=08%2A%2A%2A",
+     3
+    ],
+    "params": {
+     "ip": "192.0.2.1"
+    }
+   },
    "raw": "a***@example.com",
    "url": "https://[Filtered]@example.com/p?phone=08%2A%2A%2A&next=%2Fs%3Ftoken%3DREDACTED&ip=192.0.2.1"
   },
@@ -305,16 +325,7 @@
     "a***@example.com"
    ],
    "db.query.parameter.x": "[Filtered]",
-   "nested": {
-    "list": [
-     "/s?phone=08%2A%2A%2A",
-     3
-    ],
-    "params": {
-     "ip": "192.0.2.1"
-    }
-   },
-   "pairs": [
+   "form": [
     [
      "phone",
      "08***"
@@ -324,6 +335,25 @@
      "/s?phone=08%2A%2A%2A"
     ]
    ],
+   "matrix": [
+    [
+     "authorization",
+     "GET"
+    ],
+    [
+     "phone",
+     "0812345678"
+    ]
+   ],
+   "nested": {
+    "list": [
+     "/s?phone=08%2A%2A%2A",
+     3
+    ],
+    "params": {
+     "ip": "192.0.2.1"
+    }
+   },
    "raw": "a***@example.com",
    "url": "https://[Filtered]@example.com/p?phone=08%2A%2A%2A&next=%2Fs%3Ftoken%3DREDACTED&ip=192.0.2.1"
   },
@@ -438,16 +468,7 @@
     "a***@example.com"
    ],
    "db.query.parameter.x": "[Filtered]",
-   "nested": {
-    "list": [
-     "/s?phone=08%2A%2A%2A",
-     3
-    ],
-    "params": {
-     "ip": "0c6fccd1f6f214510508fb9f056864a2115dd4653542cb62906ff08344e4566f"
-    }
-   },
-   "pairs": [
+   "form": [
     [
      "phone",
      "08***"
@@ -457,6 +478,25 @@
      "/s?phone=08%2A%2A%2A"
     ]
    ],
+   "matrix": [
+    [
+     "authorization",
+     "GET"
+    ],
+    [
+     "phone",
+     "0812345678"
+    ]
+   ],
+   "nested": {
+    "list": [
+     "/s?phone=08%2A%2A%2A",
+     3
+    ],
+    "params": {
+     "ip": "0c6fccd1f6f214510508fb9f056864a2115dd4653542cb62906ff08344e4566f"
+    }
+   },
    "raw": "a***@example.com",
    "url": "https://[Filtered]@example.com/p?phone=08%2A%2A%2A&next=%2Fs%3Ftoken%3DREDACTED&ip=0c6fccd1f6f214510508fb9f056864a2115dd4653542cb62906ff08344e4566f"
   },
@@ -570,16 +610,7 @@
     "a***@example.com"
    ],
    "db.query.parameter.x": "[Filtered]",
-   "nested": {
-    "list": [
-     "/s?phone=08%2A%2A%2A",
-     3
-    ],
-    "params": {
-     "ip": "0c6fccd1f6f214510508fb9f056864a2115dd4653542cb62906ff08344e4566f"
-    }
-   },
-   "pairs": [
+   "form": [
     [
      "phone",
      "08***"
@@ -589,6 +620,25 @@
      "/s?phone=08%2A%2A%2A"
     ]
    ],
+   "matrix": [
+    [
+     "authorization",
+     "GET"
+    ],
+    [
+     "phone",
+     "0812345678"
+    ]
+   ],
+   "nested": {
+    "list": [
+     "/s?phone=08%2A%2A%2A",
+     3
+    ],
+    "params": {
+     "ip": "0c6fccd1f6f214510508fb9f056864a2115dd4653542cb62906ff08344e4566f"
+    }
+   },
    "raw": "a***@example.com",
    "url": "https://[Filtered]@example.com/p?phone=08%2A%2A%2A&next=%2Fs%3Ftoken%3DREDACTED&ip=0c6fccd1f6f214510508fb9f056864a2115dd4653542cb62906ff08344e4566f"
   },
@@ -703,16 +753,7 @@
     "a***@example.com"
    ],
    "db.query.parameter.x": "[Filtered]",
-   "nested": {
-    "list": [
-     "/s?phone=08%2A%2A%2A",
-     3
-    ],
-    "params": {
-     "ip": "0c6fccd1f6f214510508fb9f056864a2115dd4653542cb62906ff08344e4566f"
-    }
-   },
-   "pairs": [
+   "form": [
     [
      "phone",
      "08***"
@@ -722,6 +763,25 @@
      "/s?phone=08%2A%2A%2A"
     ]
    ],
+   "matrix": [
+    [
+     "authorization",
+     "GET"
+    ],
+    [
+     "phone",
+     "0812345678"
+    ]
+   ],
+   "nested": {
+    "list": [
+     "/s?phone=08%2A%2A%2A",
+     3
+    ],
+    "params": {
+     "ip": "0c6fccd1f6f214510508fb9f056864a2115dd4653542cb62906ff08344e4566f"
+    }
+   },
    "raw": "a***@example.com",
    "url": "https://[Filtered]@example.com/p?phone=08%2A%2A%2A&next=%2Fs%3Ftoken%3DREDACTED&ip=0c6fccd1f6f214510508fb9f056864a2115dd4653542cb62906ff08344e4566f"
   },

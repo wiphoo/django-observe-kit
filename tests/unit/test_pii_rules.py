@@ -1,3 +1,5 @@
+import pytest
+
 from observe_kit.pii_rules import PiiLevel, sanitize_body, sanitize_headers, sanitize_query_params
 
 
@@ -33,6 +35,60 @@ def test_sanitize_body_leaves_positional_lists_positional() -> None:
         "note",
     ]
     assert sanitize_body([[1, 2], [3, 4]], PiiLevel.BASIC) == [[1, 2], [3, 4]]
+
+
+POSITIONAL = [["authorization", "GET"], ["email", "other"], ["z", "1"]]
+
+
+@pytest.mark.parametrize(
+    "key", ["form", "headers", "query_string", "cookies", "data", "Form", "DATA"]
+)
+def test_pair_list_under_a_databag_key_gets_name_value_rules(key: str) -> None:
+    cleaned = sanitize_body(
+        {key: [["authorization", "Bearer x"], ["phone", "0812345678"]]}, PiiLevel.BASIC
+    )
+    assert cleaned == {key: [["phone", "08***"]]}
+
+
+@pytest.mark.parametrize("key", ["matrix", "pairs", "items", "tags", "extra", "params", ""])
+def test_pair_list_under_any_other_key_is_positional(key: str) -> None:
+    assert sanitize_body({key: POSITIONAL}, PiiLevel.BASIC) == {key: POSITIONAL}
+
+
+def test_top_level_pair_list_is_positional_unless_the_caller_says_otherwise() -> None:
+    assert sanitize_body(POSITIONAL, PiiLevel.BASIC) == POSITIONAL
+    assert sanitize_body(POSITIONAL, PiiLevel.BASIC, databag=True) == [
+        ["email", "ot***"],
+        ["z", "1"],
+    ]
+
+
+def test_positional_pairs_keep_nested_dicts_sanitized() -> None:
+    cleaned = sanitize_body(
+        {"matrix": [["a", {"phone": "0812345678"}], ["b", "1"]]}, PiiLevel.BASIC
+    )
+    assert cleaned == {"matrix": [["a", {"phone": "08***"}], ["b", "1"]]}
+
+
+def test_databag_rules_reach_pair_lists_nested_below_a_databag_key() -> None:
+    # Over-masking inside a known key is accepted; nothing under it may leak.
+    nested = {"data": {"profile": [["authorization", "Bearer x"], ["z", "1"]]}}
+    assert sanitize_body(nested, PiiLevel.BASIC) == {"data": {"profile": [["z", "1"]]}}
+    pair_in_pair = {"form": [["wrap", [["authorization", "Bearer x"], ["z", "1"]]]]}
+    assert sanitize_body(pair_in_pair, PiiLevel.BASIC) == {"form": [["wrap", [["z", "1"]]]]}
+
+
+def test_databag_shapes_tuple_bytes_and_mixed() -> None:
+    # tuple pairs under a databag key are key-aware (and normalised to lists)
+    out = sanitize_body({"form": (("authorization", "x"), ("z", "1"))}, PiiLevel.BASIC)
+    assert out == {"form": [["z", "1"]]}
+    # bytes key names the databag too
+    out = sanitize_body({b"form": [["authorization", "x"], ["z", "1"]]}, PiiLevel.BASIC)
+    assert out == {b"form": [["z", "1"]]}
+    # a mixed list is never a pair list, under any key
+    mixed = [["authorization", "GET"], "loose"]
+    assert sanitize_body({"form": mixed}, PiiLevel.BASIC) == {"form": mixed}
+    assert sanitize_body({"other": mixed}, PiiLevel.BASIC) == {"other": mixed}
 
 
 def test_sanitize_query_aliases_match_either_name() -> None:

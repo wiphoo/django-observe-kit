@@ -236,14 +236,14 @@ def test_widely_shared_data_from_user_hook_is_bounded() -> None:
 
 
 def _through_hook(value: Any) -> Any:
-    """What reaches the wire for ``extra["v"] = value`` set by a user hook."""
+    """What reaches the wire for ``extra["form"] = value`` set by a user hook."""
 
     def hook(event: Event, hint: Dict[str, Any]) -> Event:
-        event.setdefault("extra", {})["v"] = value
+        event.setdefault("extra", {})["form"] = value
         return event
 
     (sent,) = _capture(lambda s: None, before_send=hook)
-    return sent["extra"]["v"]
+    return sent["extra"]["form"]
 
 
 WHEN = datetime(2026, 1, 2, 3, 4, 5, tzinfo=timezone.utc)

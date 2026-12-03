@@ -61,7 +61,9 @@ def _event() -> Dict[str, Any]:
             "url": _URL,
             "raw": b"alice@example.com",
             "cc": {"alice@example.com"},
-            "pairs": [["phone", "0812345678"], ["http.path", "/s?phone=0812345678"]],
+            "form": [["phone", "0812345678"], ["http.path", "/s?phone=0812345678"]],
+            # A positional list of string pairs (not under a databag key) is kept as is.
+            "matrix": [["authorization", "GET"], ["phone", "0812345678"]],
             "nested": {"params": {"ip": "192.0.2.1"}, "list": ["/s?phone=0812345678", 3]},
             "db.query.parameter.x": ["0812345678"],
         },

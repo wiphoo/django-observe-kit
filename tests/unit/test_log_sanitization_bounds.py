@@ -78,12 +78,12 @@ class KeyObject:
     ids=["bytes", "str-enum", "enum", "object"],
 )
 def test_non_str_keys_match_the_key_rules(outputs: Outputs, log: logging.Logger, key: Any) -> None:
-    log.info("x", extra={"d": {key: SECRET}, "pairs": [(key, SECRET)]})
+    log.info("x", extra={"d": {key: SECRET}, "form": [(key, SECRET)]})
     log.info("%s", {key: SECRET})
     outputs.assert_clean(SECRET)
     line = outputs.json_lines()[0]
     assert line["d"] == {"password": "[Filtered]"}
-    assert line["pairs"] == [["password", "[Filtered]"]]
+    assert line["form"] == [["password", "[Filtered]"]]
 
 
 def test_keys_that_collapse_do_not_pass_the_original_arg_through(
@@ -104,7 +104,7 @@ def _meta() -> dict[str, Any]:
 
 def test_request_meta_gets_the_header_rules(outputs: Outputs, log: logging.Logger) -> None:
     meta = _meta()
-    log.info("x", extra={"meta": meta, "pairs": list(meta.items())[-2:]})
+    log.info("x", extra={"meta": meta, "form": list(meta.items())[-2:]})
     log.info("%s", meta)
     outputs.assert_clean(SECRET)
     line = outputs.json_lines()[0]
