@@ -1162,7 +1162,7 @@ def _scrub_all_text(obj: Any, opts: _PiiOpts, databag: bool = False) -> Any:
     return obj
 
 
-def _scrub_text_subtree(value: Any, opts: _PiiOpts) -> Any:
+def _scrub_text_subtree(value: Any, opts: _PiiOpts, databag: bool = False) -> Any:
     """Scrub a free-text subtree (e.g. ``logentry.params``).
 
     Sentry's logging integration copies ``params`` straight from ``record.args``,
@@ -1178,7 +1178,7 @@ def _scrub_text_subtree(value: Any, opts: _PiiOpts) -> Any:
     # The key-based body pass already ran over every container that can hold a
     # ``params`` subtree (:func:`_scrub_metadata` covers ``logentry.params``), so
     # running it again here would hash/mask the same leaf twice.
-    return _scrub_all_text(value, opts)
+    return _scrub_all_text(value, opts, databag)
 
 
 def _normalize_container(value: Any, opts: _PiiOpts, databag: bool = False) -> Any:
@@ -1362,7 +1362,7 @@ def _walk_keyed_value(key_lower: str, value: Any, opts: _PiiOpts, databag: bool 
             return _REDACTED
         if sanitized[dispatch_key] != value:  # operator mask / hash
             return _scrub_masked_field_result(dispatch_key, value, sanitized[dispatch_key], opts)
-        return _scrub_text_subtree(value, opts)
+        return _scrub_text_subtree(value, opts, databag)
     if _is_statement_key(key_lower):
         # Redact DB statements/bind params regardless of value type — an
         # array/IN-clause parameter (``{"db.query.parameter.x": [...]}``) must

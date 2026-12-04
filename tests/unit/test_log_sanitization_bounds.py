@@ -5,6 +5,7 @@
 from __future__ import annotations
 
 import collections
+import collections.abc
 import dataclasses
 import logging
 import time
@@ -275,3 +276,39 @@ def test_none_level_bad_format_behaves_as_without_sanitization(outputs: Outputs)
     with pytest.raises(TypeError):
         otel_handler.handle(record)
     assert outputs.otel_records() == []
+
+
+class _CountingMapping(collections.abc.Mapping):  # type: ignore[type-arg]
+    """A large mapping that counts how many entries are read."""
+
+    def __init__(self, size: int) -> None:
+        self.size = size
+        self.reads = 0
+
+    def __len__(self) -> int:
+        return self.size
+
+    def __iter__(self) -> Any:
+        for i in range(self.size):
+            self.reads += 1
+            yield f"k{i}"
+
+    def __getitem__(self, key: str) -> int:
+        return 1
+
+
+def test_a_huge_items_view_is_read_within_the_node_budget() -> None:
+    from observe_kit.log_sanitize import _MAX_NODES, _plain, _Walk
+
+    source = _CountingMapping(100_000)
+    out = _plain(source.items(), _Walk())
+
+    assert isinstance(out, dict)  # a mapping's items, not a positional pair list
+    assert source.reads <= _MAX_NODES + 2
+    assert len(out) <= _MAX_NODES + 1
+
+
+def test_items_view_is_not_read_as_positional_pairs(outputs: Outputs, log: logging.Logger) -> None:
+    log.info("x", extra={"d": {"password": SECRET, "a": "b"}.items()})
+    outputs.assert_clean(SECRET)
+    assert outputs.json_lines()[0]["d"] == {"password": "[Filtered]", "a": "b"}

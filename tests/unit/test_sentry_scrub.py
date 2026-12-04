@@ -6,6 +6,8 @@ carry PII — not just request headers.
 
 from __future__ import annotations
 
+import copy
+
 import pytest
 
 pytestmark = pytest.mark.skipif(
@@ -2993,3 +2995,71 @@ def test_raw_json_pair_list_body_is_scrubbed_by_key() -> None:
     body = '[["authorization", "Bearer SECRETVAL"], ["phone", "0812345678"]]'
     out = _scrub({"request": {"data": body}}, "BASIC")["request"]["data"]
     assert "SECRETVAL" not in out and "0812345678" not in out
+
+
+_DB_PAIRS = [["db.statement", "SELECT 'sensitive-name'"]]
+
+
+@pytest.mark.parametrize(
+    "event",
+    [
+        {"request": {"data": {"params": _DB_PAIRS}}},
+        {"extra": {"data": {"params": _DB_PAIRS}}},
+        {"extra": {"form": {"x": {"params": _DB_PAIRS}}}},
+        {"extra": {"form": [["params", _DB_PAIRS]]}},
+        {"spans": [{"data": {"params": _DB_PAIRS}}]},
+        {"breadcrumbs": {"values": [{"data": {"params": _DB_PAIRS}}]}},
+        {"request": {"data": [["params", _DB_PAIRS]]}},
+        {"request": {"data": '{"params": [["db.statement", "SELECT \'sensitive-name\'"]]}'}},
+    ],
+    ids=[
+        "request.data",
+        "extra.data",
+        "extra.form.x",
+        "extra.form.pair",
+        "span",
+        "crumb",
+        "data.pair",
+        "raw-json",
+    ],
+)
+def test_free_text_subtree_inside_databag_keeps_key_aware_rules(event: dict) -> None:
+    # v0.1.1 redacted a db.statement pair under ``params`` anywhere below a pair-list slot.
+    out = _scrub(copy.deepcopy(event), "BASIC")
+    assert "sensitive-name" not in str(out)
+
+
+_WALK_VALUES = {
+    "db.statement": "SELECT 'SECRETVAL'",
+    "db.query.parameter.x": ["SECRETVAL"],
+    "url": "https://h/p?token=SECRETVAL",
+    "http.query": "token=SECRETVAL",
+    "message": "rejected token=SECRETVAL",
+    "authorization": "Bearer SECRETVAL",
+}
+
+
+@pytest.mark.parametrize("slot", ["form", "headers", "query_string", "cookies", "data"])
+@pytest.mark.parametrize("depth", [0, 1, 2])
+@pytest.mark.parametrize("key", sorted(_WALK_VALUES))
+@pytest.mark.parametrize("shape", ["dict", "pairs", "params-pairs"])
+def test_nothing_v011_redacted_under_a_databag_key_is_sent(
+    slot: str, depth: int, key: str, shape: str
+) -> None:
+    # v0.1.1 redacted every one of these (differential run against it: identical output).
+    value = _WALK_VALUES[key]
+    if shape == "dict":
+        node: object = {key: value}
+    elif shape == "pairs":
+        node = [[key, value]]
+    else:
+        node = {"params": [[key, value]]}
+    for _ in range(depth):
+        node = {"wrap": node}
+    for event in (
+        {"extra": {slot: copy.deepcopy(node)}},
+        {"contexts": {"c": {slot: copy.deepcopy(node)}}},
+        {"request": {"data": {slot: copy.deepcopy(node)}}},
+        {"spans": [{"data": {slot: copy.deepcopy(node)}}]},
+    ):
+        assert "SECRETVAL" not in str(_scrub(event, "BASIC"))
