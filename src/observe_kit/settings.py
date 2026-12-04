@@ -18,14 +18,105 @@ Sentry is only initialised when SENTRY_DSN is set.
 
 from __future__ import annotations
 
+import math
 import os
 from dataclasses import dataclass
-from typing import Dict, FrozenSet, List, Optional, cast
+from typing import Dict, FrozenSet, List, NamedTuple, Optional, Tuple, cast
 
 from django.core.exceptions import ImproperlyConfigured
 
 METRICS_AUTH_MODES = ("none", "staff", "token")
 """Accepted ``METRICS_AUTH`` values (single source for resolver and system check)."""
+
+DEFAULT_DURATION_BUCKETS: Tuple[float, ...] = (
+    0.005,
+    0.01,
+    0.025,
+    0.05,
+    0.1,
+    0.25,
+    0.5,
+    1,
+    2.5,
+    5,
+    10,
+)
+DEFAULT_DB_TIME_BUCKETS: Tuple[float, ...] = (0.01, 0.05, 0.1, 0.25, 0.5, 1, 2, 5)
+DEFAULT_DB_QUERIES_BUCKETS: Tuple[float, ...] = (1, 5, 10, 25, 50, 100, 250)
+
+
+class MetricsBucketsError(ImproperlyConfigured):
+    """A ``METRICS_*_BUCKETS`` setting is not a valid, increasing list of positive numbers."""
+
+
+def parse_buckets(setting: str, raw: object) -> Tuple[float, ...]:
+    """Validate a bucket setting: a list/tuple of numbers or a comma-separated string.
+
+    Raises :class:`MetricsBucketsError` (naming ``setting``) instead of falling back to the
+    defaults: a silently ignored bucket typo would leave the wrong resolution unnoticed.
+    """
+
+    def fail(reason: str) -> MetricsBucketsError:
+        return MetricsBucketsError(
+            f"observe_kit: OBSERVE_KIT[{setting!r}]={raw!r} is invalid; {reason}."
+        )
+
+    items: List[object]
+    if isinstance(raw, str):
+        items = [piece.strip() for piece in raw.split(",")]
+    elif isinstance(raw, (list, tuple)):
+        items = list(raw)
+    else:
+        raise fail("expected a list of numbers or a comma-separated string")
+    values: List[float] = []
+    for item in items:
+        if isinstance(item, bool):
+            raise fail("booleans are not numbers")
+        try:
+            values.append(float(item))  # type: ignore[arg-type]
+        except (TypeError, ValueError):
+            raise fail(f"{item!r} is not a number") from None
+    if not values:
+        raise fail("at least one bucket is required")
+    if not all(math.isfinite(v) and v > 0 for v in values):
+        raise fail("every bucket must be finite and greater than 0 (+Inf is added automatically)")
+    if any(a >= b for a, b in zip(values, values[1:])):
+        raise fail("buckets must be strictly increasing")
+    return tuple(values)
+
+
+class MetricsBuckets(NamedTuple):
+    """Validated histogram bucket bounds (see :func:`get_metrics_buckets`)."""
+
+    duration: Tuple[float, ...]
+    db_time: Tuple[float, ...]
+    db_queries: Tuple[float, ...]
+
+
+def get_metrics_buckets() -> MetricsBuckets:
+    """Read and validate the ``METRICS_*_BUCKETS`` settings.
+
+    Kept out of :func:`get_observe_kit_settings` so a bad bucket value only affects the
+    metrics code that uses it (``/metrics``, the first observed request and
+    ``manage.py check``), never other components. Raises :class:`MetricsBucketsError`.
+    """
+    try:
+        from django.conf import settings as django_settings
+
+        raw_config = getattr(django_settings, "OBSERVE_KIT", None)
+    except Exception:
+        raw_config = None
+    user_config: dict[str, object] = raw_config if isinstance(raw_config, dict) else {}
+
+    def read(name: str, default: Tuple[float, ...]) -> Tuple[float, ...]:
+        raw = user_config[name] if name in user_config else os.environ.get(f"OBSERVE_KIT_{name}")
+        return default if raw is None else parse_buckets(name, raw)
+
+    return MetricsBuckets(
+        duration=read("METRICS_DURATION_BUCKETS", DEFAULT_DURATION_BUCKETS),
+        db_time=read("METRICS_DB_TIME_BUCKETS", DEFAULT_DB_TIME_BUCKETS),
+        db_queries=read("METRICS_DB_QUERIES_BUCKETS", DEFAULT_DB_QUERIES_BUCKETS),
+    )
 
 
 @dataclass

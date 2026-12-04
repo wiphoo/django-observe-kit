@@ -37,6 +37,24 @@ def check_metrics_auth(app_configs: Any, **kwargs: Any) -> List[CheckMessage]:
 
 
 @register()  # type: ignore[untyped-decorator]
+def check_metrics_buckets(app_configs: Any, **kwargs: Any) -> List[CheckMessage]:
+    """Report an invalid ``METRICS_*_BUCKETS`` setting (``E002`` and ``E003`` are taken)."""
+    from observe_kit.settings import MetricsBucketsError, get_metrics_buckets
+
+    try:
+        get_metrics_buckets()
+    except MetricsBucketsError as exc:
+        return [
+            Error(
+                str(exc),
+                hint="Use a list of increasing positive numbers or a comma-separated string.",
+                id="observe_kit.E004",
+            )
+        ]
+    return []
+
+
+@register()  # type: ignore[untyped-decorator]
 def check_multiprocess_dir(app_configs: Any, **kwargs: Any) -> List[CheckMessage]:
     """Validate the ``PROMETHEUS_MULTIPROC_DIR`` setup.
 
