@@ -17,6 +17,16 @@ from prometheus_client.parser import text_string_to_metric_families
 from observe_kit.metrics import prometheus as prom
 from observe_kit.metrics.prometheus import metrics_view
 
+
+@pytest.fixture(autouse=True)
+def _file_backed_storage(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The test process imported prometheus_client before the env var was set (in-memory
+    storage); pretend it is file-backed so scrapes exercise the multiprocess registry."""
+    from prometheus_client import values
+
+    monkeypatch.setattr(values, "ValueClass", object())
+
+
 _WORKER_SRC = """
 import sys
 from django.conf import settings
@@ -153,13 +163,11 @@ def test_view_raises_improperly_configured_when_dir_missing(
         metrics_view.as_view()(RequestFactory().get("/metrics"))
 
 
-def test_check_reports_e002_for_missing_dir(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
+def test_check_warns_w002_for_missing_dir(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     from observe_kit.checks import check_multiprocess_dir
 
     monkeypatch.setenv("PROMETHEUS_MULTIPROC_DIR", str(tmp_path / "nope"))
-    assert [m.id for m in check_multiprocess_dir(None)] == ["observe_kit.E002"]
+    assert [m.id for m in check_multiprocess_dir(None)] == ["observe_kit.W002"]
 
 
 def test_check_silent_when_dir_ok(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -213,3 +221,48 @@ def test_counters_survive_mark_process_dead(
     finally:
         a.close()
         b.close()
+
+
+def test_view_raises_when_env_set_after_prometheus_client_import(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from prometheus_client import values
+
+    monkeypatch.setattr(values, "ValueClass", values.MutexValue)
+    monkeypatch.setenv("PROMETHEUS_MULTIPROC_DIR", str(tmp_path))
+    with pytest.raises(ImproperlyConfigured, match="before.*imported"):
+        metrics_view.as_view()(RequestFactory().get("/metrics"))
+
+
+def test_check_reports_e002_when_storage_is_in_memory(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from prometheus_client import values
+
+    from observe_kit.checks import check_multiprocess_dir
+
+    monkeypatch.setattr(values, "ValueClass", values.MutexValue)
+    monkeypatch.setenv("PROMETHEUS_MULTIPROC_DIR", str(tmp_path))
+    msgs = check_multiprocess_dir(None)
+    assert [m.id for m in msgs] == ["observe_kit.E002"]
+
+
+def test_check_reports_e003_for_empty_env_var(monkeypatch: pytest.MonkeyPatch) -> None:
+    from observe_kit.checks import check_multiprocess_dir
+
+    monkeypatch.delenv("prometheus_multiproc_dir", raising=False)
+    monkeypatch.setenv("PROMETHEUS_MULTIPROC_DIR", "")
+    assert [m.id for m in check_multiprocess_dir(None)] == ["observe_kit.E003"]
+
+
+def test_checks_are_registered_with_expected_levels(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from django.core.checks import ERROR, WARNING
+
+    from observe_kit.checks import check_multiprocess_dir
+
+    monkeypatch.setenv("PROMETHEUS_MULTIPROC_DIR", str(tmp_path / "nope"))
+    assert [m.level for m in check_multiprocess_dir(None)] == [WARNING]
+    monkeypatch.setenv("PROMETHEUS_MULTIPROC_DIR", "")
+    assert [m.level for m in check_multiprocess_dir(None)] == [ERROR]

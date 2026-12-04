@@ -264,11 +264,27 @@ def is_multiprocess() -> bool:
     return multiprocess_dir() is not None
 
 
+def storage_is_in_memory() -> bool:
+    """True when ``prometheus_client`` chose in-memory storage (env var set too late)."""
+    from prometheus_client import values
+
+    return bool(values.ValueClass is values.MutexValue)
+
+
+STORAGE_IMPORT_ORDER_MESSAGE = (
+    "PROMETHEUS_MULTIPROC_DIR is set, but prometheus_client already chose in-memory storage. "
+    "It must be set in the process environment before prometheus_client is imported "
+    "(not in settings.py, and before any library imports prometheus_client)."
+)
+
+
 def _build_registry() -> "CollectorRegistry":
     """Fresh registry aggregating every worker's files (built per scrape, as documented)."""
     from django.core.exceptions import ImproperlyConfigured
     from prometheus_client import CollectorRegistry, multiprocess
 
+    if storage_is_in_memory():
+        raise ImproperlyConfigured(STORAGE_IMPORT_ORDER_MESSAGE)
     registry = CollectorRegistry()
     try:
         multiprocess.MultiProcessCollector(registry, path=multiprocess_dir())

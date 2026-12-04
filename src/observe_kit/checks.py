@@ -38,19 +38,50 @@ def check_metrics_auth(app_configs: Any, **kwargs: Any) -> List[CheckMessage]:
 
 @register()  # type: ignore[untyped-decorator]
 def check_multiprocess_dir(app_configs: Any, **kwargs: Any) -> List[CheckMessage]:
-    """Report a ``PROMETHEUS_MULTIPROC_DIR`` that is not a writable directory."""
-    from observe_kit.metrics.prometheus import multiprocess_dir
+    """Validate the ``PROMETHEUS_MULTIPROC_DIR`` setup.
 
+    Errors (the data would be wrong): ``E003`` the variable is set but empty, ``E002`` it was
+    set after ``prometheus_client`` was imported. Warning: ``W002`` the directory is missing
+    or not writable (it may be created later, e.g. by a pod init step).
+    """
+    from observe_kit.metrics.prometheus import (
+        STORAGE_IMPORT_ORDER_MESSAGE,
+        multiprocess_dir,
+        storage_is_in_memory,
+    )
+
+    if any(
+        os.environ.get(k) == "" for k in ("PROMETHEUS_MULTIPROC_DIR", "prometheus_multiproc_dir")
+    ):
+        return [
+            Error(
+                "PROMETHEUS_MULTIPROC_DIR is set but empty. prometheus_client treats this as "
+                "enabled, while /metrics serves the per-worker registry.",
+                hint="Unset the variable, or set it to a directory path.",
+                id="observe_kit.E003",
+            )
+        ]
     path = multiprocess_dir()
-    if path is None or (os.path.isdir(path) and os.access(path, os.W_OK)):
+    if path is None:
         return []
-    return [
-        Error(
-            f"PROMETHEUS_MULTIPROC_DIR={path!r} is not an existing writable directory; "
-            "/metrics cannot aggregate worker processes.",
-            hint=(
-                "Create the directory (writable, empty at start) or unset PROMETHEUS_MULTIPROC_DIR."
-            ),
-            id="observe_kit.E002",
-        )
-    ]
+    if storage_is_in_memory():
+        return [
+            Error(
+                STORAGE_IMPORT_ORDER_MESSAGE,
+                hint="Export the variable in the environment that starts the server.",
+                id="observe_kit.E002",
+            )
+        ]
+    if not (os.path.isdir(path) and os.access(path, os.W_OK)):
+        return [
+            Warning(
+                f"PROMETHEUS_MULTIPROC_DIR={path!r} is not an existing writable directory; "
+                "/metrics will raise until it exists.",
+                hint=(
+                    "Create the directory (writable, empty at start) "
+                    "or unset PROMETHEUS_MULTIPROC_DIR."
+                ),
+                id="observe_kit.W002",
+            )
+        ]
+    return []
