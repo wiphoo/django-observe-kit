@@ -1,0 +1,145 @@
+"""Multi-process /metrics (#294): real worker subprocesses share a multiprocess dir."""
+
+from __future__ import annotations
+
+import os
+import subprocess
+import sys
+from pathlib import Path
+from typing import Any, Optional
+from unittest.mock import patch
+
+import pytest
+from django.core.exceptions import ImproperlyConfigured  # noqa: F401
+from django.test import RequestFactory
+from prometheus_client.parser import text_string_to_metric_families
+
+from observe_kit.metrics import prometheus as prom
+from observe_kit.metrics.prometheus import metrics_view
+
+_WORKER_SRC = """
+import sys
+from django.conf import settings
+settings.configure()
+from observe_kit.metrics.prometheus import observe_request
+from prometheus_client import Gauge
+g = Gauge("mp_test_in_progress", "t", multiprocess_mode="livesum")
+print("ready", flush=True)
+for line in sys.stdin:
+    cmd = line.strip()
+    if cmd == "inc":
+        observe_request("GET", "mp-test", 200, 0.1, None, 1, 0.01)
+    elif cmd == "gauge":
+        g.set(1)
+    print("ok", flush=True)
+"""
+
+
+class _Worker:
+    def __init__(self, directory: Path) -> None:
+        env = {**os.environ, "PROMETHEUS_MULTIPROC_DIR": str(directory)}
+        self.proc = subprocess.Popen(
+            [sys.executable, "-c", _WORKER_SRC],
+            stdin=subprocess.PIPE,
+            stdout=subprocess.PIPE,
+            text=True,
+            env=env,
+        )
+        assert self.proc.stdout is not None
+        assert self.proc.stdout.readline().strip() == "ready"
+
+    def _send(self, cmd: str) -> None:
+        assert self.proc.stdin is not None and self.proc.stdout is not None
+        self.proc.stdin.write(cmd + "\n")
+        self.proc.stdin.flush()
+        assert self.proc.stdout.readline().strip() == "ok"
+
+    def inc(self) -> None:
+        self._send("inc")
+
+    def gauge(self) -> None:
+        self._send("gauge")
+
+    def close(self) -> None:
+        self.proc.terminate()
+        self.proc.wait(timeout=10)
+        if self.proc.stdin:
+            self.proc.stdin.close()
+        if self.proc.stdout:
+            self.proc.stdout.close()
+
+
+def _scrape() -> str:
+    resp = metrics_view.as_view()(RequestFactory().get("/metrics"))
+    assert resp.status_code == 200
+    return bytes(resp.content).decode()
+
+
+def _sample(text: str, name: str, **labels: str) -> Optional[float]:
+    for family in text_string_to_metric_families(text):
+        for s in family.samples:
+            if s.name == name and all(s.labels.get(k) == v for k, v in labels.items()):
+                return float(s.value)
+    return None
+
+
+def test_two_workers_counter_is_summed_and_monotonic(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("PROMETHEUS_MULTIPROC_DIR", str(tmp_path))
+    workers = [_Worker(tmp_path), _Worker(tmp_path)]
+    try:
+        for i in range(6):
+            workers[i % 2].inc()
+            value = _sample(_scrape(), "http_requests_total", route="mp-test")
+            assert value == float(i + 1)
+    finally:
+        for w in workers:
+            w.close()
+
+
+def test_http_request_duration_count_is_summed(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("PROMETHEUS_MULTIPROC_DIR", str(tmp_path))
+    workers = [_Worker(tmp_path), _Worker(tmp_path)]
+    try:
+        for w in workers:
+            w.inc()
+        text = _scrape()
+        assert _sample(text, "http_request_duration_seconds_count", route="mp-test") == 2.0
+    finally:
+        for w in workers:
+            w.close()
+
+
+def test_disabled_mode_uses_default_registry(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.delenv("PROMETHEUS_MULTIPROC_DIR", raising=False)
+    monkeypatch.delenv("prometheus_multiproc_dir", raising=False)
+    with patch.object(prom, "generate_latest", return_value=b"x") as spy:
+        metrics_view.as_view()(RequestFactory().get("/metrics"))
+    spy.assert_called_once_with()
+
+
+def test_empty_env_var_is_disabled(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.delenv("prometheus_multiproc_dir", raising=False)
+    monkeypatch.setenv("PROMETHEUS_MULTIPROC_DIR", "")
+    assert prom.is_multiprocess() is False
+    assert prom.multiprocess_dir() is None
+
+
+def test_legacy_lowercase_env_var_is_honoured(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.delenv("PROMETHEUS_MULTIPROC_DIR", raising=False)
+    monkeypatch.setenv("prometheus_multiproc_dir", "/tmp/legacy")
+    assert prom.multiprocess_dir() == "/tmp/legacy"
+
+
+def test_auth_enforced_in_multiprocess_mode(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, observe_kit_settings: Any
+) -> None:
+    monkeypatch.setenv("PROMETHEUS_MULTIPROC_DIR", str(tmp_path))
+    with observe_kit_settings({"METRICS_AUTH": "token", "METRICS_TOKEN": "t"}):
+        with patch.object(prom, "_build_registry") as spy:
+            resp = metrics_view.as_view()(RequestFactory().get("/metrics"))
+    assert resp.status_code == 401
+    spy.assert_not_called()

@@ -2,11 +2,15 @@ from __future__ import annotations
 
 import hmac
 import logging
+import os
 import threading
 import warnings
-from typing import Any, Callable, Optional
+from typing import TYPE_CHECKING, Any, Callable, Optional
 
 from prometheus_client import CONTENT_TYPE_LATEST, Counter, Histogram, generate_latest
+
+if TYPE_CHECKING:
+    from prometheus_client import CollectorRegistry
 
 logger = logging.getLogger(__name__)
 
@@ -242,6 +246,33 @@ def _check_metrics_auth(request: Any) -> Optional[Any]:
     return HttpResponse(status=403)
 
 
+def multiprocess_dir() -> Optional[str]:
+    """Return the multiprocess directory from the environment, or ``None`` if disabled.
+
+    ``prometheus_client`` switches every metric to mmap-file storage when this variable
+    is set before it is first imported, so it is read per call, never from Django settings.
+    The deprecated lowercase name is still honoured by ``prometheus_client``.
+    """
+    return (
+        os.environ.get("PROMETHEUS_MULTIPROC_DIR")
+        or os.environ.get("prometheus_multiproc_dir")
+        or None
+    )
+
+
+def is_multiprocess() -> bool:
+    return multiprocess_dir() is not None
+
+
+def _build_registry() -> "CollectorRegistry":
+    """Fresh registry aggregating every worker's files (built per scrape, as documented)."""
+    from prometheus_client import CollectorRegistry, multiprocess
+
+    registry = CollectorRegistry()
+    multiprocess.MultiProcessCollector(registry)
+    return registry
+
+
 class metrics_view:  # noqa: N801 - align with Django-style class-based view
     """Django view exposing Prometheus metrics with optional access control."""
 
@@ -251,7 +282,7 @@ class metrics_view:  # noqa: N801 - align with Django-style class-based view
             denied = _check_metrics_auth(request)
             if denied is not None:
                 return denied
-            output = generate_latest()
+            output = generate_latest(_build_registry()) if is_multiprocess() else generate_latest()
             return cls._build_response(output)
 
         return view
