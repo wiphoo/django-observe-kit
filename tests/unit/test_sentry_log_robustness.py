@@ -370,7 +370,7 @@ def test_a_value_whose_name_cannot_be_shown_is_redacted(
     global_repr_processors.insert(0, processor)
     try:
         sentry.init()
-        getattr(LOGGER, call)("m", extra={"o": NAME_CASES[kind](), "good": KEPT})
+        getattr(LOGGER, call)("m", extra={"form": NAME_CASES[kind](), "good": KEPT})
         data = _data(sentry, call)
     finally:
         global_repr_processors.remove(processor)

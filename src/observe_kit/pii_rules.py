@@ -470,6 +470,7 @@ def sanitize_body(
     hash_salt: str = "",
     redact_keys: FrozenSet[str] = frozenset(),
     key_alias: Optional[Callable[[str], Optional[str]]] = None,
+    databag: bool = False,
 ) -> Any:
     """Recursively sanitize a parsed body structure according to PII rules.
 
@@ -487,11 +488,28 @@ def sanitize_body(
 
     ``key_alias`` may name a second spelling of a key (``HTTP_AUTHORIZATION`` is the
     ``authorization`` header); a rule or redaction fires when either name matches.
+
+    A list of ``[key, value]`` pairs gets name/value (databag) rules only when it is the
+    value under a key in :data:`DATABAG_KEYS`, or when the caller says the top-level
+    ``body`` itself is such a slot (``databag=True``). Anywhere else it is a positional
+    array and keeps its shape.
     """
     if level == PiiLevel.NONE:
         return body
     drop, mask, hsh = effective_sets(extra_drop, extra_mask, extra_hash)
-    return _sanitize_node(body, level, drop, mask, hsh, hash_salt, redact_keys, key_alias)
+    return _sanitize_node(body, level, drop, mask, hsh, hash_salt, redact_keys, key_alias, databag)
+
+
+# Keys whose list-of-pairs value is a name/value databag (form data, headers, ...).
+# Fixed by design: anywhere else a list of ``[str, x]`` pairs is positional data.
+DATABAG_KEYS: FrozenSet[str] = frozenset({"form", "headers", "query_string", "cookies", "data"})
+
+
+def is_databag_key(key: Any) -> bool:
+    """True when ``key`` (``str`` or ``bytes``, any case) names a pair-list databag."""
+    if isinstance(key, (bytes, bytearray)):
+        key = bytes(key).decode("utf-8", "replace")
+    return isinstance(key, str) and key.lower() in DATABAG_KEYS
 
 
 def _is_pair_list(node: Any) -> bool:
@@ -522,9 +540,10 @@ def _sanitize_node(
     hash_salt: str,
     redact: FrozenSet[str],
     key_alias: Optional[Callable[[str], Optional[str]]],
+    databag: bool = False,
 ) -> Any:
-    def _child(item: Any) -> Any:
-        return _sanitize_node(item, level, drop, mask, hsh, hash_salt, redact, key_alias)
+    def _child(item: Any, slot: bool = False) -> Any:
+        return _sanitize_node(item, level, drop, mask, hsh, hash_salt, redact, key_alias, slot)
 
     def _entry(key: Any, value: Any) -> Tuple[bool, Any]:
         names = {str(key).lower()}
@@ -539,7 +558,7 @@ def _sanitize_node(
             return True, _hash_value(str(value), hash_salt)
         if names & redact and value not in ("", None):
             return True, BODY_REDACTED
-        return True, _child(value)
+        return True, _child(value, databag or is_databag_key(key))
 
     if isinstance(node, dict):
         result: dict[str, Any] = {}
@@ -548,7 +567,7 @@ def _sanitize_node(
             if kept:
                 result[key] = cleaned
         return result
-    if _is_pair_list(node):
+    if databag and _is_pair_list(node):
         # Key/value pair form (e.g. Sentry list-of-[key, value] form data, or a
         # ``set_extra("form", [["authorization", …], ["phone", …]])``): apply the
         # field rules by each pair's key — like a dict — instead of treating the
@@ -562,5 +581,5 @@ def _sanitize_node(
     if isinstance(node, (list, tuple, set, frozenset)):
         # Normalise tuple/set/frozenset to a list so their nested dicts/leaves
         # are sanitized; sets are unordered, so element order is arbitrary.
-        return [_child(item) for item in node]
+        return [_child(item, databag) for item in node]
     return node

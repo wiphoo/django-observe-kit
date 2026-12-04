@@ -4,6 +4,10 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+### Changed
+
+- **Data under keys other than `form`, `headers`, `query_string`, `cookies` and `data` is no longer treated as name/value pairs.** Until now a list of `[key, value]` pairs under any key was scrubbed by name (a pair named `authorization` dropped, `email` masked, `password` redacted), which also altered positional data such as `[["authorization", "GET"], ["z", "1"]]` and changed its length. Now only a pair list under one of those five keys (case-insensitive, and nested below them) gets that treatment; anywhere else it is kept as a positional array. This applies to `sanitize_body`, log records, `audit()` payloads and Sentry events. **If you attach credentials as a pair list under another key, they are now sent as they are**: use a dict, or put them under one of those keys. Sentry's own pair-list fields (`request.headers`, `query_string`, `cookies`, `data`, `tags`) are unchanged. See [Body sanitization](https://github.com/wiphoo/django-observe-kit/blob/main/docs/pii.md#body-sanitization). Part of #97.
+
 ## [0.1.1] - 2026-11-29
 
 **0.1.0 users should upgrade.** This release fixes cases where secrets reached Sentry: credentials in data your application attaches, and some `token=...` text. It does not close every leak. Scrubbing is still a safety net with [documented gaps](https://github.com/wiphoo/django-observe-kit/blob/main/docs/pii.md#known-limitations).

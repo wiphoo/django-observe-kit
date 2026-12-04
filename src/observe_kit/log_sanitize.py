@@ -23,7 +23,7 @@ import threading
 import traceback
 import types
 import uuid
-from collections.abc import Mapping, Sequence, Set, ValuesView
+from collections.abc import ItemsView, Mapping, Sequence, Set, ValuesView
 from dataclasses import replace
 from typing import Any, Callable, Dict, Optional, Tuple
 
@@ -192,11 +192,14 @@ def _plain(value: Any, walk: _Walk) -> Any:
                 for f in dataclasses.fields(value)
                 if f.repr and hasattr(value, f.name)
             }
-        if isinstance(value, Mapping):
+        if isinstance(value, (Mapping, ItemsView)):
             if hasattr(value, "lists"):
                 walk.hidden = True  # a multi-value dict: ``.items()`` is the last value only
             result: Dict[Any, Any] = {}
-            for key, item in value.items():
+            # A dict's items view is a mapping, not a positional pair list; it is read
+            # lazily, inside the node budget, never copied up front.
+            entries = value if isinstance(value, ItemsView) else value.items()
+            for key, item in entries:
                 if not walk.spend():
                     walk.hidden = True
                     result[BODY_REDACTED] = BODY_REDACTED

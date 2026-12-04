@@ -66,6 +66,7 @@ from ..pii_rules import (
     sanitize_query_params,
 )
 from ..pii_rules import _is_pair_list as _pii_is_pair_list
+from ..pii_rules import is_databag_key as _pii_is_databag_key
 from .scrub.bare_credentials import redact_bare_credentials
 from .scrub.constants import REDACTED
 from .scrub.decode import bounded_unquote as _bounded_unquote
@@ -234,7 +235,8 @@ class _PiiOpts:
             hash_salt=self.hash_salt,
         )
 
-    def body(self, b: Any) -> Any:
+    def body(self, b: Any, databag: bool = False) -> Any:
+        """Body rules; ``databag`` says ``b`` itself sits in a pair-list slot (``data`` ...)."""
         return sanitize_body(
             b,
             self.level,
@@ -242,6 +244,7 @@ class _PiiOpts:
             extra_mask=self.extra_mask,
             extra_hash=self.extra_hash,
             hash_salt=self.hash_salt,
+            databag=databag,
         )
 
 
@@ -782,7 +785,7 @@ def _is_secret_key(keys: Any, secrets: FrozenSet[str]) -> bool:
     return any(_strip_bytes_repr_key(str(k).lower()) in secrets for k in keys)
 
 
-def _redact_body_secrets(node: Any, opts: _PiiOpts) -> Any:
+def _redact_body_secrets(node: Any, opts: _PiiOpts, databag: bool = False) -> Any:
     """Redact unambiguous credential fields of a parsed structure (returns a copy).
 
     For parsed request bodies and the data an application attaches to an event.
@@ -796,14 +799,14 @@ def _redact_body_secrets(node: Any, opts: _PiiOpts) -> Any:
             return value
         if value not in ("", None) and _is_secret_key((key,), BODY_SECRET_KEYS):
             return _REDACTED
-        return _redact_body_secrets(value, opts)
+        return _redact_body_secrets(value, opts, databag or _is_slot(key))
 
     if isinstance(node, dict):
         return {k: _entry(k, v) for k, v in node.items()}
-    if _pii_is_pair_list(node):
+    if databag and _pii_is_pair_list(node):
         return [[k, _entry(k, v)] for k, v in node]
     if isinstance(node, (list, tuple, set, frozenset)):
-        return [_redact_body_secrets(item, opts) for item in node]
+        return [_redact_body_secrets(item, opts, databag) for item in node]
     return node
 
 
@@ -1008,23 +1011,23 @@ def _scrub_body_str(raw: Any, opts: _PiiOpts) -> str:
         parsed = json.loads(text)
     except (ValueError, TypeError):
         parsed = None
-    parsed = _redact_body_secrets(parsed, opts)
+    parsed = _redact_body_secrets(parsed, opts, True)
     if _is_pair_list(parsed):
         # A JSON body that decodes to [[key, value], …] is form data, not a
         # positional array: `sanitize_body` would treat it positionally and never
         # apply the key rules, so scrub it key-aware (matching the direct
         # `request.data` pair-list branch).
         scrubbed = _scrub_pair_list(parsed, _content_opts(opts))
-        _scrub_value_fields(scrubbed, opts)
+        _scrub_value_fields(scrubbed, opts, True)
         return json.dumps(scrubbed)
     if isinstance(parsed, (dict, list)):
         # Strip the walk-managed keys from the body pass (URL/query/text keys are
         # applied once by the local `_scrub_value_fields` walk below), matching
         # how the top-level containers are scrubbed.
-        scrubbed = _content_opts(opts).body(parsed)
+        scrubbed = _content_opts(opts).body(parsed, True)
         # request.data is re-serialised to a string here, so the top-level event
         # walk can't reach into it — apply the value walk to the parsed body now.
-        _scrub_value_fields(scrubbed, opts)
+        _scrub_value_fields(scrubbed, opts, True)
         return json.dumps(scrubbed)
     if parsed is not None:
         # Valid JSON but a scalar (a quoted string / number / bool), not a
@@ -1059,14 +1062,16 @@ def _scrub_request_body(data: Any, opts: _PiiOpts, content_opts: _PiiOpts) -> An
     and the top-level walk can't reach into it.
     """
     if isinstance(data, (dict, list, tuple)):
-        data = _redact_body_secrets(data, opts)
+        data = _redact_body_secrets(data, opts, True)
         if _is_pair_list(data):
             return _scrub_pair_list(data, content_opts)
-        return content_opts.body(data)
+        return content_opts.body(data, True)
     return _scrub_body_str(data, opts)
 
 
-def _scrub_free_text_keyed_value(key_lower: str, value: Any, opts: _PiiOpts) -> Any:
+def _scrub_free_text_keyed_value(
+    key_lower: str, value: Any, opts: _PiiOpts, databag: bool = False
+) -> Any:
     """Scrub one named entry inside a free-text subtree.
 
     Shared by the dict and list-of-pairs branches of :func:`_scrub_all_text` so
@@ -1091,11 +1096,14 @@ def _scrub_free_text_keyed_value(key_lower: str, value: Any, opts: _PiiOpts) -> 
             return _hash_value(str(value), opts.hash_salt)
         if field_rule in {"drop", "mask"}:
             return _REDACTED
-    return _scrub_all_text(value, opts)
+    return _scrub_all_text(value, opts, databag or _is_slot(key_lower))
 
 
 def _walk_named_entries(
-    obj: Any, opts: _PiiOpts, entry: Callable[[str, Any, _PiiOpts], Any]
+    obj: Any,
+    opts: _PiiOpts,
+    entry: Callable[[str, Any, _PiiOpts, bool], Any],
+    databag: bool = False,
 ) -> None:
     """Iterate a dict or list-of-pairs container, applying ``entry`` to each value.
 
@@ -1112,10 +1120,10 @@ def _walk_named_entries(
         for key, value in list(obj.items()):
             masked_key = _dedupe_masked_key(rebuilt, _mask_email_key(key), suffixes)
             key_lower = str(masked_key).lower()
-            rebuilt[masked_key] = entry(key_lower, value, opts)
+            rebuilt[masked_key] = entry(key_lower, value, opts, databag)
         obj.clear()
         obj.update(rebuilt)
-    elif _is_pair_list(obj):
+    elif databag and _is_pair_list(obj):
         # A list-of-[key, value] pairs needs the same key-aware treatment as the
         # dict branch — otherwise a statement key like ``db.statement`` in
         # ``[["db.statement", "SELECT ..."]]`` would be treated as a positional
@@ -1123,10 +1131,10 @@ def _walk_named_entries(
         for i, pair in enumerate(obj):
             key_lower = str(pair[0]).lower()
             masked_key = _mask_email_key(pair[0])
-            obj[i] = [masked_key, entry(key_lower, pair[1], opts)]
+            obj[i] = [masked_key, entry(key_lower, pair[1], opts, databag)]
 
 
-def _scrub_all_text(obj: Any, opts: _PiiOpts) -> Any:
+def _scrub_all_text(obj: Any, opts: _PiiOpts, databag: bool = False) -> Any:
     """Scrub a free-text subtree, applying the key-based rules to named entries.
 
     Used for keys whose whole subtree is free text (``_TEXT_SUBTREE_KEYS``), so
@@ -1145,16 +1153,16 @@ def _scrub_all_text(obj: Any, opts: _PiiOpts) -> Any:
     if isinstance(obj, str):
         return _scrub_text(obj, opts)
     if isinstance(obj, dict):
-        _walk_named_entries(obj, opts, _scrub_free_text_keyed_value)
-    elif _is_pair_list(obj):
-        _walk_named_entries(obj, opts, _scrub_free_text_keyed_value)
+        _walk_named_entries(obj, opts, _scrub_free_text_keyed_value, databag)
+    elif databag and _is_pair_list(obj):
+        _walk_named_entries(obj, opts, _scrub_free_text_keyed_value, True)
     elif isinstance(obj, list):
         for i, item in enumerate(obj):
-            obj[i] = _scrub_all_text(item, opts)
+            obj[i] = _scrub_all_text(item, opts, databag)
     return obj
 
 
-def _scrub_text_subtree(value: Any, opts: _PiiOpts) -> Any:
+def _scrub_text_subtree(value: Any, opts: _PiiOpts, databag: bool = False) -> Any:
     """Scrub a free-text subtree (e.g. ``logentry.params``).
 
     Sentry's logging integration copies ``params`` straight from ``record.args``,
@@ -1170,10 +1178,10 @@ def _scrub_text_subtree(value: Any, opts: _PiiOpts) -> Any:
     # The key-based body pass already ran over every container that can hold a
     # ``params`` subtree (:func:`_scrub_metadata` covers ``logentry.params``), so
     # running it again here would hash/mask the same leaf twice.
-    return _scrub_all_text(value, opts)
+    return _scrub_all_text(value, opts, databag)
 
 
-def _normalize_container(value: Any, opts: _PiiOpts) -> Any:
+def _normalize_container(value: Any, opts: _PiiOpts, databag: bool = False) -> Any:
     """Apply the key-based rules to a tuple/set-shaped event value.
 
     A tuple- or set-shaped value the walk reaches without a prior ``opts.body``
@@ -1190,7 +1198,7 @@ def _normalize_container(value: Any, opts: _PiiOpts) -> Any:
     single ``sha256`` as ``request.url`` — not double-hashed here and in the walk.
     """
     if isinstance(value, (tuple, set, frozenset)):
-        return _content_opts(opts).body(value)
+        return _content_opts(opts).body(value, databag)
     return value
 
 
@@ -1322,7 +1330,7 @@ def _walk_rule(key_lower: str) -> Tuple[Optional[_KeyRule], str]:
     return None, key_lower
 
 
-def _walk_keyed_value(key_lower: str, value: Any, opts: _PiiOpts) -> Any:
+def _walk_keyed_value(key_lower: str, value: Any, opts: _PiiOpts, databag: bool = False) -> Any:
     """Apply the whole-event walk's keyed rules to one ``(key, value)`` entry.
 
     Shared by the dict, list-of-pairs and positional-list branches of
@@ -1354,7 +1362,7 @@ def _walk_keyed_value(key_lower: str, value: Any, opts: _PiiOpts) -> Any:
             return _REDACTED
         if sanitized[dispatch_key] != value:  # operator mask / hash
             return _scrub_masked_field_result(dispatch_key, value, sanitized[dispatch_key], opts)
-        return _scrub_text_subtree(value, opts)
+        return _scrub_text_subtree(value, opts, databag)
     if _is_statement_key(key_lower):
         # Redact DB statements/bind params regardless of value type — an
         # array/IN-clause parameter (``{"db.query.parameter.x": [...]}``) must
@@ -1389,12 +1397,13 @@ def _walk_keyed_value(key_lower: str, value: Any, opts: _PiiOpts) -> Any:
             return _REDACTED
         if field_rule == "hash":
             return _hash_value(str(value), opts.hash_salt)
-    value = _normalize_container(value, opts)
-    _scrub_value_fields(value, opts)
+    slot = databag or _is_slot(key_lower)
+    value = _normalize_container(value, opts, slot)
+    _scrub_value_fields(value, opts, slot)
     return value
 
 
-def _scrub_value_fields(obj: Any, opts: _PiiOpts) -> None:
+def _scrub_value_fields(obj: Any, opts: _PiiOpts, databag: bool = False) -> None:
     """Recursively scrub string values stored under well-known keys, in place.
 
     The key-based body/mapping scrubbers only drop/mask/hash by field *name*, so
@@ -1418,15 +1427,15 @@ def _scrub_value_fields(obj: Any, opts: _PiiOpts) -> None:
     registry extension rather than a new bespoke walker.
     """
     if isinstance(obj, dict):
-        _walk_named_entries(obj, opts, _walk_keyed_value)
-    elif _is_pair_list(obj):
+        _walk_named_entries(obj, opts, _walk_keyed_value, databag)
+    elif databag and _is_pair_list(obj):
         # A list-of-[key, value] pairs (Sentry form data / a set_extra pair list):
         # the walk is the single authority for the URL/query/free-text field rules
         # (the drop/mask/hash-by-name rules already ran in the body/pair pass), so
         # apply them here by each pair's key via the shared entry helper — the
         # positional branch below would only see two bare string leaves and mask
         # emails.
-        _walk_named_entries(obj, opts, _walk_keyed_value)
+        _walk_named_entries(obj, opts, _walk_keyed_value, True)
     elif isinstance(obj, list):
         for i, item in enumerate(obj):
             if isinstance(item, str):
@@ -1434,11 +1443,11 @@ def _scrub_value_fields(obj: Any, opts: _PiiOpts) -> None:
                 # URL-looking one (``["/search?phone=…"]``) must still have its
                 # query scrubbed like a dict/pair value — `_walk_keyed_value`
                 # with an empty key falls through to the URL / email backstop.
-                obj[i] = _walk_keyed_value("", item, opts)
+                obj[i] = _walk_keyed_value("", item, opts, databag)
             else:
-                item = _normalize_container(item, opts)
+                item = _normalize_container(item, opts, databag)
                 obj[i] = item
-                _scrub_value_fields(item, opts)
+                _scrub_value_fields(item, opts, databag)
 
 
 def _decode_key(key: Any, original: Dict[Any, Any]) -> Any:
@@ -1451,9 +1460,12 @@ def _decode_key(key: Any, original: Dict[Any, Any]) -> Any:
     return key
 
 
-def _pair_shape(node: List[Any]) -> int:
-    """Classify a list: 2 = canonical pair list, 1 = pair list only after decoding, 0 = other."""
-    if not node:
+def _pair_shape(node: List[Any], databag: bool = False) -> int:
+    """Classify a list: 2 = canonical pair list, 1 = pair list only after decoding, 0 = other.
+
+    Pair lists exist only in a databag slot (``databag``); anywhere else it is positional (0).
+    """
+    if not node or not databag:
         return 0
     canonical = _pii_is_pair_list(node) and all(isinstance(i, list) for i in node)
     if canonical:
@@ -1468,53 +1480,54 @@ def _pair_shape(node: List[Any]) -> int:
     return 0
 
 
-def _fused_reference(node: Any, bopts: _PiiOpts, opts: _PiiOpts) -> Any:
+def _fused_reference(node: Any, bopts: _PiiOpts, opts: _PiiOpts, databag: bool = False) -> Any:
     """Reference (multi-pass) sequence the fused walk is defined to equal.
 
     Used for the rare shapes (tuples/sets, bytes-keyed pairs, walk-managed or
     byte-repr keys) where the multi-pass semantics are subtle; those subtrees are
     small and the common containers stay on the single-visit path.
     """
-    node = bopts.body(_normalize_bytes_leaves(node))
-    _scrub_value_fields(node, opts)
+    node = bopts.body(_normalize_bytes_leaves(node), databag)
+    _scrub_value_fields(node, opts, databag)
     return node
 
 
 def _fused_child(
-    key: Any, raw: Any, walk_key_lower: str, bopts: _PiiOpts, opts: _PiiOpts
+    key: Any, raw: Any, walk_key_lower: str, bopts: _PiiOpts, opts: _PiiOpts, databag: bool = False
 ) -> Tuple[bool, Any]:
     """Body (field-rule) + value-walk for one entry; returns ``(keep, scrubbed)``."""
     key_lower = str(key).lower()
+    slot = databag or _is_slot(walk_key_lower)
     drop, mask, hsh = bopts.rule_sets
     if key_lower in drop:
         return False, None
     rule, _ = _walk_rule(walk_key_lower)
     if rule is not None or _strip_bytes_repr_key(walk_key_lower) != walk_key_lower:
         decoded = _normalize_bytes_leaves(raw)
-        value = bopts.body({key: decoded})[key]
-        return True, _walk_keyed_value(walk_key_lower, value, opts)
+        value = bopts.body({key: decoded}, databag)[key]
+        return True, _walk_keyed_value(walk_key_lower, value, opts, databag)
     if _is_statement_key(walk_key_lower):
         return True, _REDACTED
     if key_lower in mask:
         if isinstance(raw, (bytes, bytearray)):
             raw = _decode_bytes_leaf(raw)
         return True, _walk_keyed_value(
-            walk_key_lower, _mask_value(raw) if isinstance(raw, str) else "***", opts
+            walk_key_lower, _mask_value(raw) if isinstance(raw, str) else "***", opts, databag
         )
     if bopts.level == PiiLevel.SENSITIVE and key_lower in hsh:
         hashed = _hash_value(str(_normalize_bytes_leaves(raw)), bopts.hash_salt)
-        return True, _walk_keyed_value(walk_key_lower, hashed, opts)
+        return True, _walk_keyed_value(walk_key_lower, hashed, opts, databag)
     if isinstance(raw, (dict, list)):
-        return True, _fused_walk(raw, bopts, opts)
+        return True, _fused_walk(raw, bopts, opts, slot)
     if isinstance(raw, (bytes, bytearray)):
-        return True, _walk_keyed_value(walk_key_lower, _decode_bytes_leaf(raw), opts)
+        return True, _walk_keyed_value(walk_key_lower, _decode_bytes_leaf(raw), opts, databag)
     if isinstance(raw, (tuple, set, frozenset)):
-        value = bopts.body(_normalize_bytes_leaves(raw))
-        return True, _walk_keyed_value(walk_key_lower, value, opts)
-    return True, _walk_keyed_value(walk_key_lower, raw, opts)
+        value = bopts.body(_normalize_bytes_leaves(raw), slot)
+        return True, _walk_keyed_value(walk_key_lower, value, opts, databag)
+    return True, _walk_keyed_value(walk_key_lower, raw, opts, databag)
 
 
-def _fused_walk(node: Any, bopts: _PiiOpts, opts: _PiiOpts) -> Any:
+def _fused_walk(node: Any, bopts: _PiiOpts, opts: _PiiOpts, databag: bool = False) -> Any:
     """Single visit-once scrub of a ``dict`` / ``list`` subtree (returns a new container).
 
     Equals ``_scrub_value_fields(bopts.body(_normalize_bytes_leaves(node)), opts)``
@@ -1531,29 +1544,29 @@ def _fused_walk(node: Any, bopts: _PiiOpts, opts: _PiiOpts) -> Any:
         suffixes: Dict[str, int] = {}
         for key, raw in norm.items():
             masked_key = _dedupe_masked_key(rebuilt, _mask_email_key(key), suffixes)
-            keep, value = _fused_child(key, raw, str(masked_key).lower(), bopts, opts)
+            keep, value = _fused_child(key, raw, str(masked_key).lower(), bopts, opts, databag)
             if keep:
                 rebuilt[masked_key] = value
         return rebuilt
-    shape = _pair_shape(node)
+    shape = _pair_shape(node, databag)
     if shape == 1:
-        return _fused_reference(node, bopts, opts)
+        return _fused_reference(node, bopts, opts, True)
     out: List[Any] = []
     if shape == 2:
         for key, raw in node:
-            keep, value = _fused_child(key, raw, str(key).lower(), bopts, opts)
+            keep, value = _fused_child(key, raw, str(key).lower(), bopts, opts, True)
             if keep:
                 out.append([_mask_email_key(key), value])
         return out
     for item in node:
         if isinstance(item, (dict, list)):
-            out.append(_fused_walk(item, bopts, opts))
+            out.append(_fused_walk(item, bopts, opts, databag))
         elif isinstance(item, str):
-            out.append(_walk_keyed_value("", item, opts))
+            out.append(_walk_keyed_value("", item, opts, databag))
         elif isinstance(item, (bytes, bytearray)):
-            out.append(_walk_keyed_value("", _decode_bytes_leaf(item), opts))
+            out.append(_walk_keyed_value("", _decode_bytes_leaf(item), opts, databag))
         elif isinstance(item, (tuple, set, frozenset)):
-            out.append(_fused_reference(item, bopts, opts))
+            out.append(_fused_reference(item, bopts, opts, databag))
         else:
             out.append(item)
     return out
@@ -1567,6 +1580,12 @@ def _fused_walk(node: Any, bopts: _PiiOpts, opts: _PiiOpts) -> Any:
 # the runtime behavior comes from ``pii_rules``.
 def _is_pair_list(value: Any) -> TypeGuard[List[Any]]:
     return _pii_is_pair_list(value)
+
+
+# Pair-list databag slots. The owner-decided allowlist (``pii_rules.DATABAG_KEYS``) plus
+# Sentry's own ``tags`` slot, which the event schema defines as a list of pairs.
+def _is_slot(key: Any) -> bool:
+    return _pii_is_databag_key(key) or (isinstance(key, str) and key.lower() == "tags")
 
 
 def _scrub_pair_list(pairs: List[Any], opts: _PiiOpts) -> List[Any]:
@@ -1596,7 +1615,7 @@ def _scrub_pair_list(pairs: List[Any], opts: _PiiOpts) -> List[Any]:
             # target. ``sanitize_mapping`` never recurses, so body-scrub the
             # value now; ``opts.body`` is idempotent when no rule matches.
             if isinstance(value, (dict, list, tuple, set, frozenset)):
-                value = opts.body(value)
+                value = opts.body(value, True)
             out.append([key, value])
         else:
             out.append(item)
@@ -1805,7 +1824,7 @@ def _scrub_breadcrumbs(breadcrumbs: Any, opts: _PiiOpts) -> None:
         if not isinstance(crumb, dict):
             continue
         if isinstance(crumb.get("data"), (dict, list)):
-            crumb["data"] = opts.body(crumb["data"])
+            crumb["data"] = opts.body(crumb["data"], True)
         _scrub_generic_string_keys(crumb, opts)
 
 
@@ -2227,7 +2246,7 @@ def _scrub_spans(event: Dict[str, Any], opts: _PiiOpts, full_opts: _PiiOpts) -> 
         if not isinstance(span, dict):
             continue
         if isinstance(span.get("data"), (dict, list)):
-            span["data"] = opts.body(span["data"])
+            span["data"] = opts.body(span["data"], True)
         # ``span.set_tag("phone", …)`` / a credential under ``authorization``
         # serializes into ``spans[*].tags``; the whole-event walk only masks
         # email patterns there, so apply the drop/mask/hash field rules here
@@ -2404,8 +2423,8 @@ def _scrub_single_param(key: str, value: Any, opts: _PiiOpts) -> Optional[Any]:
     if isinstance(value, (dict, list, tuple)):
         # Nested containers need the field rules *and* the value walk: the saved
         # ``query_string`` is shielded from the later whole-event walk.
-        nested = _content_opts(opts).body(value)
-        _scrub_value_fields(nested, opts)
+        nested = _content_opts(opts).body(value, True)
+        _scrub_value_fields(nested, opts, True)
         return nested
     if isinstance(value, str):
         scrubbed_url = _scrub_url_if_carries(value, opts)
@@ -2850,7 +2869,7 @@ def _redact_app_secrets(event: Dict[str, Any], opts: _PiiOpts) -> None:
         if isinstance(parent, dict):
             for key in keys:
                 if isinstance(parent.get(key), (dict, list, tuple)):
-                    parent[key] = _redact_body_secrets(parent[key], opts)
+                    parent[key] = _redact_body_secrets(parent[key], opts, _is_slot(key))
 
     def entries(container: Any) -> Sequence[Any]:
         if isinstance(container, dict):
@@ -3094,7 +3113,7 @@ def _hold_fusable(
 
 def _release_held(held: List[Tuple[Any, Any, Any, _PiiOpts]], opts: _PiiOpts) -> None:
     for parent, key, node, bopts in held:
-        parent[key] = _fused_walk(node, bopts, opts)
+        parent[key] = _fused_walk(node, bopts, opts, _is_slot(key))
 
 
 def scrub_event(

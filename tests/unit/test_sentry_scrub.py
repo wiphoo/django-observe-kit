@@ -6,6 +6,8 @@ carry PII — not just request headers.
 
 from __future__ import annotations
 
+import copy
+
 import pytest
 
 pytestmark = pytest.mark.skipif(
@@ -678,9 +680,9 @@ def test_url_pair_in_extra_hashed_once_like_request_url() -> None:
     url = "https://app.test/p?x=1"
     eh = frozenset({"url"})
     req = _scrub({"request": {"url": url}}, "SENSITIVE", extra_hash=eh)["request"]["url"]
-    pair = _scrub({"extra": {"links": [["url", url]]}}, "SENSITIVE", extra_hash=eh)["extra"][
-        "links"
-    ][0][1]
+    pair = _scrub({"extra": {"form": [["url", url]]}}, "SENSITIVE", extra_hash=eh)["extra"]["form"][
+        0
+    ][1]
     assert len(req) == 64 and pair == req
 
 
@@ -1313,16 +1315,16 @@ def test_params_field_rule_applied_once_in_extra_and_logentry() -> None:
 
 def test_pair_list_params_non_string_value_honors_explicit_field_rule() -> None:
     def event() -> dict[str, object]:
-        return {"extra": {"items": [["params", ["supersecret"]]]}}
+        return {"extra": {"form": [["params", ["supersecret"]]]}}
 
     dropped = _scrub(event(), "BASIC", extra_drop=frozenset({"params"}))
-    assert dropped["extra"]["items"] == [["params", "[Filtered]"]]
+    assert dropped["extra"]["form"] == [["params", "[Filtered]"]]
 
     masked = _scrub(event(), "BASIC", extra_mask=frozenset({"params"}))
-    assert masked["extra"]["items"] == [["params", "[Filtered]"]]
+    assert masked["extra"]["form"] == [["params", "[Filtered]"]]
 
     hashed = _scrub(event(), "SENSITIVE", extra_hash=frozenset({"params"}))
-    value = hashed["extra"]["items"][0][1]
+    value = hashed["extra"]["form"][0][1]
     assert "supersecret" not in str(value)
     assert isinstance(value, str) and len(value) == 64
 
@@ -2316,9 +2318,9 @@ def test_malformed_non_string_keys_do_not_raise_in_log_params() -> None:
 
 
 def test_logentry_params_pair_list_redacts_statement_key() -> None:
-    event = {"logentry": {"params": [["db.statement", "SELECT phone=0812345678"]]}}
+    event = {"logentry": {"params": {"form": [["db.statement", "SELECT phone=0812345678"]]}}}
     result = _scrub(event, "BASIC")
-    assert result["logentry"]["params"] == [["db.statement", "[Filtered]"]]
+    assert result["logentry"]["params"]["form"] == [["db.statement", "[Filtered]"]]
 
 
 def test_sensitive_non_string_env_key_does_not_raise_during_ip_hashing() -> None:
@@ -2952,3 +2954,112 @@ def test_scrubs_encoded_rootless_fragments_in_free_text() -> None:
     msg = _scrub({"message": "redirect callback%23access_token%3Dsupersecret"}, "BASIC")["message"]
     assert "supersecret" not in msg
     assert "#[Filtered]" in msg
+
+
+_POSITIONAL = [["authorization", "GET"], ["z", "1"]]
+
+
+def test_positional_pairs_under_a_free_key_are_preserved() -> None:
+    # Covers the fused walk (extra / contexts / user / vars). Breadcrumb and span ``data``
+    # are databag slots themselves, so everything below them is scrubbed by key.
+    holder: dict[str, object] = {"matrix": [list(p) for p in _POSITIONAL]}
+    event: dict[str, object] = {
+        "extra": holder,
+        "contexts": {"c": holder},
+        "user": holder,
+        "exception": {"values": [{"stacktrace": {"frames": [{"vars": holder}]}}]},
+    }
+    out = _scrub(event, "BASIC")
+    assert out["extra"]["matrix"] == _POSITIONAL
+    assert out["contexts"]["c"]["matrix"] == _POSITIONAL
+    assert out["user"]["matrix"] == _POSITIONAL
+    frames = out["exception"]["values"][0]["stacktrace"]["frames"]
+    assert frames[0]["vars"]["matrix"] == _POSITIONAL
+
+
+def test_pair_lists_in_databag_slots_still_scrub_by_key() -> None:
+    pairs = [["authorization", "Bearer SECRETVAL"], ["phone", "0812345678"]]
+    event: dict[str, object] = {
+        "extra": {"form": pairs},
+        "request": {"data": pairs},
+        "spans": [{"data": pairs}],
+        "breadcrumbs": {"values": [{"data": pairs}]},
+        "tags": [["authorization", "Bearer SECRETVAL"]],
+    }
+    out = _scrub(event, "BASIC")
+    assert "SECRETVAL" not in str(out) and "0812345678" not in str(out)
+    assert out["extra"]["form"] == [["phone", "08***"]]
+
+
+def test_raw_json_pair_list_body_is_scrubbed_by_key() -> None:
+    body = '[["authorization", "Bearer SECRETVAL"], ["phone", "0812345678"]]'
+    out = _scrub({"request": {"data": body}}, "BASIC")["request"]["data"]
+    assert "SECRETVAL" not in out and "0812345678" not in out
+
+
+_DB_PAIRS = [["db.statement", "SELECT 'sensitive-name'"]]
+
+
+@pytest.mark.parametrize(
+    "event",
+    [
+        {"request": {"data": {"params": _DB_PAIRS}}},
+        {"extra": {"data": {"params": _DB_PAIRS}}},
+        {"extra": {"form": {"x": {"params": _DB_PAIRS}}}},
+        {"extra": {"form": [["params", _DB_PAIRS]]}},
+        {"spans": [{"data": {"params": _DB_PAIRS}}]},
+        {"breadcrumbs": {"values": [{"data": {"params": _DB_PAIRS}}]}},
+        {"request": {"data": [["params", _DB_PAIRS]]}},
+        {"request": {"data": '{"params": [["db.statement", "SELECT \'sensitive-name\'"]]}'}},
+    ],
+    ids=[
+        "request.data",
+        "extra.data",
+        "extra.form.x",
+        "extra.form.pair",
+        "span",
+        "crumb",
+        "data.pair",
+        "raw-json",
+    ],
+)
+def test_free_text_subtree_inside_databag_keeps_key_aware_rules(event: dict) -> None:
+    # v0.1.1 redacted a db.statement pair under ``params`` anywhere below a pair-list slot.
+    out = _scrub(copy.deepcopy(event), "BASIC")
+    assert "sensitive-name" not in str(out)
+
+
+_WALK_VALUES = {
+    "db.statement": "SELECT 'SECRETVAL'",
+    "db.query.parameter.x": ["SECRETVAL"],
+    "url": "https://h/p?token=SECRETVAL",
+    "http.query": "token=SECRETVAL",
+    "message": "rejected token=SECRETVAL",
+    "authorization": "Bearer SECRETVAL",
+}
+
+
+@pytest.mark.parametrize("slot", ["form", "headers", "query_string", "cookies", "data"])
+@pytest.mark.parametrize("depth", [0, 1, 2])
+@pytest.mark.parametrize("key", sorted(_WALK_VALUES))
+@pytest.mark.parametrize("shape", ["dict", "pairs", "params-pairs"])
+def test_nothing_v011_redacted_under_a_databag_key_is_sent(
+    slot: str, depth: int, key: str, shape: str
+) -> None:
+    # v0.1.1 redacted every one of these (differential run against it: identical output).
+    value = _WALK_VALUES[key]
+    if shape == "dict":
+        node: object = {key: value}
+    elif shape == "pairs":
+        node = [[key, value]]
+    else:
+        node = {"params": [[key, value]]}
+    for _ in range(depth):
+        node = {"wrap": node}
+    for event in (
+        {"extra": {slot: copy.deepcopy(node)}},
+        {"contexts": {"c": {slot: copy.deepcopy(node)}}},
+        {"request": {"data": {slot: copy.deepcopy(node)}}},
+        {"spans": [{"data": {slot: copy.deepcopy(node)}}]},
+    ):
+        assert "SECRETVAL" not in str(_scrub(event, "BASIC"))
