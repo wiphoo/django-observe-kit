@@ -146,6 +146,15 @@ def test_ready_does_not_raise_on_invalid_buckets(caplog: pytest.LogCaptureFixtur
     assert "METRICS_DURATION_BUCKETS" in caplog.text
 
 
+def test_ready_still_raises_on_invalid_metrics_auth() -> None:
+    from django.apps import apps
+    from django.core.exceptions import ImproperlyConfigured
+
+    with override_settings(OBSERVE_KIT={"METRICS_AUTH": "bearer"}):
+        with pytest.raises(ImproperlyConfigured, match="METRICS_AUTH"):
+            apps.get_app_config("observe_kit").ready()
+
+
 # ---------------------------------------------------------------------------
 # lazily built histograms
 # ---------------------------------------------------------------------------

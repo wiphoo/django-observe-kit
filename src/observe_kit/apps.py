@@ -5,7 +5,6 @@ import os
 from typing import Mapping, Sequence
 
 from django.apps import AppConfig
-from django.core.exceptions import ImproperlyConfigured
 
 logger = logging.getLogger(__name__)
 
@@ -121,12 +120,13 @@ class ObserveKitConfig(AppConfig):
         themselves — this method is a no-op when ``OBSERVE_KIT`` is absent.
         """
         from . import checks  # noqa: F401  (registers system checks)
-        from .settings import get_observe_kit_settings
+        from .settings import MetricsBucketsError, get_observe_kit_settings
 
         try:
             cfg = get_observe_kit_settings()
-        except ImproperlyConfigured as exc:
-            # Do not crash django.setup(): `manage.py check` reports it (observe_kit.E001/E004).
+        except MetricsBucketsError as exc:
+            # Other invalid settings (e.g. METRICS_AUTH) still stop startup. Bad buckets only
+            # skip auto-init so `manage.py check` can report observe_kit.E004.
             logger.error("observe_kit: invalid configuration, skipping auto-init: %s", exc)
             return
 
