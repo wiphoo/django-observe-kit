@@ -2,7 +2,10 @@
 
 from __future__ import annotations
 
+from pathlib import Path
 from unittest.mock import patch
+
+import pytest
 
 from observe_kit.settings import ObserveKitSettings
 from tests.unit.conftest import make_observe_kit_settings as _make_cfg
@@ -214,3 +217,43 @@ def test_ready_validator_failure_does_not_break_startup() -> None:
     # Downstream init still ran despite the validator failure.
     mock_log.assert_called_once()
     mock_trace.assert_called_once()
+
+
+@pytest.mark.parametrize(
+    ("environ", "expected"),
+    [
+        ({"WEB_CONCURRENCY": "2"}, True),
+        ({"WEB_CONCURRENCY": "4"}, True),
+        ({"WEB_CONCURRENCY": "1"}, False),
+        ({"WEB_CONCURRENCY": "0"}, False),
+        ({"WEB_CONCURRENCY": ""}, False),
+        ({"WEB_CONCURRENCY": "abc"}, False),
+        ({}, False),
+        ({"WEB_CONCURRENCY": "2", "PROMETHEUS_MULTIPROC_DIR": "/tmp/x"}, False),
+        ({"WEB_CONCURRENCY": "2", "PROMETHEUS_MULTIPROC_DIR": ""}, True),
+    ],
+)
+def test_multiple_workers_without_multiprocess(environ: dict[str, str], expected: bool) -> None:
+    from observe_kit.apps import _multiple_workers_without_multiprocess
+
+    assert _multiple_workers_without_multiprocess(environ) is expected
+
+
+def test_ready_warns_on_multiple_workers(
+    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    monkeypatch.setenv("WEB_CONCURRENCY", "2")
+    monkeypatch.delenv("PROMETHEUS_MULTIPROC_DIR", raising=False)
+    with caplog.at_level("WARNING", logger="observe_kit.apps"):
+        _run_ready(_make_cfg())
+    assert [r for r in caplog.records if "WEB_CONCURRENCY=2" in r.getMessage()]
+
+
+def test_ready_silent_when_multiprocess_dir_set(
+    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture, tmp_path: Path
+) -> None:
+    monkeypatch.setenv("WEB_CONCURRENCY", "2")
+    monkeypatch.setenv("PROMETHEUS_MULTIPROC_DIR", str(tmp_path))
+    with caplog.at_level("WARNING", logger="observe_kit.apps"):
+        _run_ready(_make_cfg())
+    assert not [r for r in caplog.records if "WEB_CONCURRENCY" in r.getMessage()]
