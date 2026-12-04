@@ -35,9 +35,10 @@ export PROMETHEUS_MULTIPROC_DIR=/tmp/prometheus_multiproc
 gunicorn -c gunicorn.conf.py myproject.wsgi
 ```
 
-`gunicorn.conf.py` (gunicorn runs `on_starting` in the master before any worker starts; the
-Kubernetes `emptyDir` below already gives a clean start, so the cleanup is only needed on
-hosts where the directory persists across restarts):
+`gunicorn.conf.py` (without `--preload`, gunicorn runs `on_starting` in the master before the
+app is imported and before any worker starts; the Kubernetes `emptyDir` below already gives
+a clean start, so the cleanup is only needed on hosts where the directory persists across
+restarts):
 
 ```python
 import glob
@@ -60,6 +61,13 @@ def child_exit(server, worker):
 In Kubernetes, mount an `emptyDir` volume at that path: it is per pod, writable, and wiped
 on restart, which gives the clean start the directory needs.
 
+**With `--preload`, do not clean up in `on_starting`.** gunicorn then imports the app in the
+master first (checked with gunicorn 27.0.1: `app_import` ran before `on_starting`), so the
+master has already opened its own metric files and the hook would delete them. Create and
+empty the directory before gunicorn starts instead, for example in the container entrypoint:
+`rm -rf "$PROMETHEUS_MULTIPROC_DIR" && mkdir -p "$PROMETHEUS_MULTIPROC_DIR" && exec gunicorn ...`.
+Keep `child_exit` either way.
+
 ## Trade-offs
 
 - Metrics are stored in memory-mapped files, and each scrape reads all of them, so scrapes
@@ -70,6 +78,12 @@ on restart, which gives the clean start the directory needs.
   effective limit is N workers x the cap.
 - Stale files from a previous run resurrect old series. Delete the directory contents at
   start (the snippet does). Changing histogram buckets also requires an empty directory.
+- `/metrics` is served from a fresh registry built per scrape, so collectors you registered on
+  the default `prometheus_client.REGISTRY` (`REGISTRY.register(...)`) do not appear in
+  multiprocess mode. Metrics created with the standard `Counter`/`Histogram`/`Gauge` classes
+  are written to the shared files and do appear. A custom collector has no hook into the
+  per-scrape registry (none is provided); make it aggregate across processes itself, or expose
+  it on a separate endpoint.
 - Counters and histograms keep the contribution of workers that exited, so they stay
   monotonic. Gauges must declare a `multiprocess_mode`: use `livesum` for in-progress
   values, which drops a dead worker once `mark_process_dead` runs. This library does not
@@ -80,6 +94,10 @@ on restart, which gives the clean start the directory needs.
 If `WEB_CONCURRENCY` is greater than 1 and `PROMETHEUS_MULTIPROC_DIR` is unset, `ready()`
 logs one warning per process (logger `observe_kit.apps`). Set the variable, or filter that
 logger. The check only reads `WEB_CONCURRENCY`, so it can miss workers configured elsewhere.
+It is logged by every process that starts Django, including `manage.py` commands such as
+`migrate` or `shell` when `WEB_CONCURRENCY` is exported in that environment; this cannot be
+told apart reliably, so there is no switch for it. Silence it with
+`logging.getLogger("observe_kit.apps").setLevel(logging.ERROR)` or a logging filter.
 
 ## Alternative: one process per server
 
