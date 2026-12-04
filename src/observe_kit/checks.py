@@ -46,13 +46,12 @@ def check_multiprocess_dir(app_configs: Any, **kwargs: Any) -> List[CheckMessage
     """
     from observe_kit.metrics.prometheus import (
         STORAGE_IMPORT_ORDER_MESSAGE,
+        effective_multiprocess_env,
         multiprocess_dir,
         storage_is_in_memory,
     )
 
-    if any(
-        os.environ.get(k) == "" for k in ("PROMETHEUS_MULTIPROC_DIR", "prometheus_multiproc_dir")
-    ):
+    if effective_multiprocess_env() == "":
         return [
             Error(
                 "PROMETHEUS_MULTIPROC_DIR is set but empty. prometheus_client treats this as "

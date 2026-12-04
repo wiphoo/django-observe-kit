@@ -5,7 +5,7 @@ import logging
 import os
 import threading
 import warnings
-from typing import TYPE_CHECKING, Any, Callable, Optional
+from typing import TYPE_CHECKING, Any, Callable, Mapping, Optional
 
 from prometheus_client import CONTENT_TYPE_LATEST, Counter, Histogram, generate_latest
 
@@ -246,18 +246,27 @@ def _check_metrics_auth(request: Any) -> Optional[Any]:
     return HttpResponse(status=403)
 
 
+def effective_multiprocess_env(environ: Optional[Mapping[str, str]] = None) -> Optional[str]:
+    """The raw value ``prometheus_client`` uses, or ``None`` when neither name is present.
+
+    ``prometheus_client`` enables multiprocess mode when EITHER name is present; the upper
+    case name wins when both are, even if empty, and the deprecated lowercase name is used
+    only when the upper case one is absent. May return ``""`` (present but empty).
+    """
+    env = os.environ if environ is None else environ
+    if "PROMETHEUS_MULTIPROC_DIR" in env:
+        return env["PROMETHEUS_MULTIPROC_DIR"]
+    return env.get("prometheus_multiproc_dir")
+
+
 def multiprocess_dir() -> Optional[str]:
     """Return the multiprocess directory from the environment, or ``None`` if disabled.
 
     ``prometheus_client`` switches every metric to mmap-file storage when this variable
     is set before it is first imported, so it is read per call, never from Django settings.
-    The deprecated lowercase name is still honoured by ``prometheus_client``.
+    An empty value counts as disabled here (and is reported by ``observe_kit.E003``).
     """
-    return (
-        os.environ.get("PROMETHEUS_MULTIPROC_DIR")
-        or os.environ.get("prometheus_multiproc_dir")
-        or None
-    )
+    return effective_multiprocess_env() or None
 
 
 def is_multiprocess() -> bool:

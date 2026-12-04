@@ -51,8 +51,9 @@ def _multiple_workers_without_multiprocess(environ: Mapping[str, str]) -> bool:
         workers = int(environ.get("WEB_CONCURRENCY", ""))
     except ValueError:
         return False
-    has_dir = environ.get("PROMETHEUS_MULTIPROC_DIR") or environ.get("prometheus_multiproc_dir")
-    return workers > 1 and not has_dir
+    from observe_kit.metrics.prometheus import effective_multiprocess_env
+
+    return workers > 1 and not effective_multiprocess_env(environ)
 
 
 def _validate_middleware_order(middleware: Sequence[str]) -> list[str]:

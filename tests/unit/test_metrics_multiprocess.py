@@ -266,3 +266,23 @@ def test_checks_are_registered_with_expected_levels(
     assert [m.level for m in check_multiprocess_dir(None)] == [WARNING]
     monkeypatch.setenv("PROMETHEUS_MULTIPROC_DIR", "")
     assert [m.level for m in check_multiprocess_dir(None)] == [ERROR]
+
+
+def test_check_no_e003_when_lowercase_empty_but_uppercase_set(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from observe_kit.checks import check_multiprocess_dir
+
+    monkeypatch.setenv("PROMETHEUS_MULTIPROC_DIR", str(tmp_path))
+    monkeypatch.setenv("prometheus_multiproc_dir", "")
+    assert check_multiprocess_dir(None) == []
+    assert prom.multiprocess_dir() == str(tmp_path)
+
+
+def test_uppercase_empty_wins_over_lowercase_path(monkeypatch: pytest.MonkeyPatch) -> None:
+    from observe_kit.checks import check_multiprocess_dir
+
+    monkeypatch.setenv("PROMETHEUS_MULTIPROC_DIR", "")
+    monkeypatch.setenv("prometheus_multiproc_dir", "/tmp/legacy")
+    assert [m.id for m in check_multiprocess_dir(None)] == ["observe_kit.E003"]
+    assert prom.multiprocess_dir() is None
