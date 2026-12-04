@@ -143,3 +143,35 @@ def test_auth_enforced_in_multiprocess_mode(
             resp = metrics_view.as_view()(RequestFactory().get("/metrics"))
     assert resp.status_code == 401
     spy.assert_not_called()
+
+
+def test_view_raises_improperly_configured_when_dir_missing(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("PROMETHEUS_MULTIPROC_DIR", str(tmp_path / "nope"))
+    with pytest.raises(ImproperlyConfigured, match="PROMETHEUS_MULTIPROC_DIR"):
+        metrics_view.as_view()(RequestFactory().get("/metrics"))
+
+
+def test_check_reports_e002_for_missing_dir(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from observe_kit.checks import check_multiprocess_dir
+
+    monkeypatch.setenv("PROMETHEUS_MULTIPROC_DIR", str(tmp_path / "nope"))
+    assert [m.id for m in check_multiprocess_dir(None)] == ["observe_kit.E002"]
+
+
+def test_check_silent_when_dir_ok(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    from observe_kit.checks import check_multiprocess_dir
+
+    monkeypatch.setenv("PROMETHEUS_MULTIPROC_DIR", str(tmp_path))
+    assert check_multiprocess_dir(None) == []
+
+
+def test_check_silent_when_env_unset(monkeypatch: pytest.MonkeyPatch) -> None:
+    from observe_kit.checks import check_multiprocess_dir
+
+    monkeypatch.delenv("PROMETHEUS_MULTIPROC_DIR", raising=False)
+    monkeypatch.delenv("prometheus_multiproc_dir", raising=False)
+    assert check_multiprocess_dir(None) == []

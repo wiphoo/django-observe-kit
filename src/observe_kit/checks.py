@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import os
 from typing import Any, List
 
 from django.core.checks import CheckMessage, Error, Warning, register
@@ -33,3 +34,24 @@ def check_metrics_auth(app_configs: Any, **kwargs: Any) -> List[CheckMessage]:
             )
         ]
     return []
+
+
+@register()  # type: ignore[untyped-decorator]
+def check_multiprocess_dir(app_configs: Any, **kwargs: Any) -> List[CheckMessage]:
+    """Report a ``PROMETHEUS_MULTIPROC_DIR`` that is not a writable directory."""
+    from observe_kit.metrics.prometheus import multiprocess_dir
+
+    path = multiprocess_dir()
+    if path is None or (os.path.isdir(path) and os.access(path, os.W_OK)):
+        return []
+    return [
+        Error(
+            f"PROMETHEUS_MULTIPROC_DIR={path!r} is not an existing writable directory; "
+            "/metrics cannot aggregate worker processes.",
+            hint=(
+                "Create the directory (writable, empty at start) "
+                "or unset PROMETHEUS_MULTIPROC_DIR."
+            ),
+            id="observe_kit.E002",
+        )
+    ]

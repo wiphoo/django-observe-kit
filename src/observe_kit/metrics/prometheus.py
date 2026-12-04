@@ -266,10 +266,16 @@ def is_multiprocess() -> bool:
 
 def _build_registry() -> "CollectorRegistry":
     """Fresh registry aggregating every worker's files (built per scrape, as documented)."""
+    from django.core.exceptions import ImproperlyConfigured
     from prometheus_client import CollectorRegistry, multiprocess
 
     registry = CollectorRegistry()
-    multiprocess.MultiProcessCollector(registry)
+    try:
+        multiprocess.MultiProcessCollector(registry, path=multiprocess_dir())
+    except ValueError as exc:
+        raise ImproperlyConfigured(
+            f"PROMETHEUS_MULTIPROC_DIR={multiprocess_dir()!r} is not an existing directory."
+        ) from exc
     return registry
 
 
