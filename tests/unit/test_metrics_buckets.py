@@ -90,3 +90,57 @@ def test_invalid_rejected(name: str, bad: Any) -> None:
     with override_settings(OBSERVE_KIT={name: bad}):
         with pytest.raises(MetricsBucketsError, match=name):
             get_observe_kit_settings()
+
+
+# ---------------------------------------------------------------------------
+# system check (E004: E002/E003/W002 belong to the multiprocess checks)
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("name", SETTING_NAMES)
+def test_check_reports_invalid_buckets(name: str) -> None:
+    from observe_kit.checks import check_metrics_buckets
+
+    with override_settings(OBSERVE_KIT={name: [2, 1]}):
+        msgs = check_metrics_buckets(None)
+    assert [m.id for m in msgs] == ["observe_kit.E004"]
+    assert name in msgs[0].msg
+
+
+def test_check_silent_on_valid_and_default() -> None:
+    from observe_kit.checks import check_metrics_buckets
+
+    with override_settings(OBSERVE_KIT={}):
+        assert check_metrics_buckets(None) == []
+    with override_settings(OBSERVE_KIT={"METRICS_DURATION_BUCKETS": "0.1,1"}):
+        assert check_metrics_buckets(None) == []
+
+
+def test_auth_check_does_not_claim_bucket_errors() -> None:
+    from observe_kit.checks import check_metrics_auth
+
+    with override_settings(OBSERVE_KIT={"METRICS_DURATION_BUCKETS": []}):
+        assert check_metrics_auth(None) == []
+
+
+def test_auth_error_not_reported_as_bucket_error() -> None:
+    from observe_kit.checks import check_metrics_buckets
+
+    with override_settings(OBSERVE_KIT={"METRICS_AUTH": "bearer"}):
+        assert check_metrics_buckets(None) == []
+
+
+def test_run_checks_includes_e004() -> None:
+    from django.core.checks import run_checks
+
+    with override_settings(OBSERVE_KIT={"METRICS_DB_TIME_BUCKETS": "x"}):
+        assert "observe_kit.E004" in {m.id for m in run_checks()}
+
+
+def test_ready_does_not_raise_on_invalid_buckets(caplog: pytest.LogCaptureFixture) -> None:
+    from django.apps import apps
+
+    with override_settings(OBSERVE_KIT={"METRICS_DURATION_BUCKETS": [0]}):
+        with caplog.at_level("ERROR", logger="observe_kit.apps"):
+            apps.get_app_config("observe_kit").ready()
+    assert "METRICS_DURATION_BUCKETS" in caplog.text
