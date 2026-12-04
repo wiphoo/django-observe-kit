@@ -77,7 +77,10 @@ Keep `child_exit` either way.
 - The label cardinality cap (`METRICS_MAX_LABEL_CARDINALITY`) stays per process. The
   effective limit is N workers x the cap.
 - Stale files from a previous run resurrect old series. Delete the directory contents at
-  start (the snippet does). Changing histogram buckets also requires an empty directory.
+  start (the snippet does). Changing histogram buckets (the `METRICS_DURATION_BUCKETS`,
+  `METRICS_DB_TIME_BUCKETS` and `METRICS_DB_QUERIES_BUCKETS` settings, or upgrading to a
+  release with different default buckets) also requires an empty directory, because old files
+  keep the old `le` values. See [Metrics histogram buckets](configuration.md#metrics-histogram-buckets).
 - `/metrics` is served from a fresh registry built per scrape, so collectors you registered on
   the default `prometheus_client.REGISTRY` (`REGISTRY.register(...)`) do not appear in
   multiprocess mode. Metrics created with the standard `Counter`/`Histogram`/`Gauge` classes

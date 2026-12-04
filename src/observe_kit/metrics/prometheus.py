@@ -5,7 +5,7 @@ import logging
 import os
 import threading
 import warnings
-from typing import TYPE_CHECKING, Any, Callable, Mapping, Optional
+from typing import TYPE_CHECKING, Any, Callable, Mapping, NamedTuple, Optional
 
 from prometheus_client import CONTENT_TYPE_LATEST, Counter, Histogram, generate_latest
 
@@ -121,26 +121,79 @@ HTTP_REQUESTS_TOTAL = Counter(
     "http_requests_total", "Total HTTP requests", ["method", "route", "status", "tenant"]
 )
 
-HTTP_REQUEST_DURATION = Histogram(
-    "http_request_duration_seconds",
-    "HTTP request duration in seconds",
-    ["method", "route", "status", "tenant"],
-    buckets=(0.1, 0.25, 0.5, 1, 2.5, 5, 10),
-)
 
-DB_QUERIES_PER_REQUEST = Histogram(
-    "db_queries_per_request",
-    "Database queries executed per request",
-    ["route", "tenant"],
-    buckets=(1, 5, 10, 25, 50, 100, 250),
-)
+class _Histograms(NamedTuple):
+    http_duration: Histogram
+    db_queries: Histogram
+    db_time: Histogram
 
-DB_TIME_PER_REQUEST = Histogram(
-    "db_time_per_request_seconds",
-    "Database time spent per request",
-    ["route", "tenant"],
-    buckets=(0.01, 0.05, 0.1, 0.25, 0.5, 1, 2, 5),
-)
+
+_HISTOGRAMS: Optional[_Histograms] = None
+_HISTOGRAMS_LOCK = threading.Lock()
+_HISTOGRAM_NAMES = {
+    "HTTP_REQUEST_DURATION": "http_duration",
+    "DB_QUERIES_PER_REQUEST": "db_queries",
+    "DB_TIME_PER_REQUEST": "db_time",
+}
+
+
+def _get_histograms() -> _Histograms:
+    """Build the three histograms once per process, with buckets from current settings.
+
+    Built lazily (like :func:`_get_guards`) so settings are read after Django is configured.
+    Buckets are fixed from first use; changing them needs a restart (and, with
+    ``PROMETHEUS_MULTIPROC_DIR``, an empty directory). Storage (in memory or multiprocess
+    files) is chosen by ``prometheus_client`` at its import, so building late is safe.
+    """
+    global _HISTOGRAMS
+    if _HISTOGRAMS is not None:
+        return _HISTOGRAMS
+    with _HISTOGRAMS_LOCK:
+        if _HISTOGRAMS is None:
+            from observe_kit.settings import get_observe_kit_settings
+
+            cfg = get_observe_kit_settings()
+            _HISTOGRAMS = _Histograms(
+                http_duration=Histogram(
+                    "http_request_duration_seconds",
+                    "HTTP request duration in seconds",
+                    ["method", "route", "status", "tenant"],
+                    buckets=cfg.metrics_duration_buckets,
+                ),
+                db_queries=Histogram(
+                    "db_queries_per_request",
+                    "Database queries executed per request",
+                    ["route", "tenant"],
+                    buckets=cfg.metrics_db_queries_buckets,
+                ),
+                db_time=Histogram(
+                    "db_time_per_request_seconds",
+                    "Database time spent per request",
+                    ["route", "tenant"],
+                    buckets=cfg.metrics_db_time_buckets,
+                ),
+            )
+    return _HISTOGRAMS
+
+
+def _reset_histograms_for_tests() -> None:
+    """Unregister and drop the histograms (test-only helper)."""
+    global _HISTOGRAMS
+    from prometheus_client import REGISTRY
+
+    with _HISTOGRAMS_LOCK:
+        if _HISTOGRAMS is not None:
+            for hist in _HISTOGRAMS:
+                REGISTRY.unregister(hist)
+        _HISTOGRAMS = None
+
+
+def __getattr__(name: str) -> Any:
+    """Serve the public histogram names lazily (PEP 562)."""
+    if name in _HISTOGRAM_NAMES:
+        return getattr(_get_histograms(), _HISTOGRAM_NAMES[name])
+    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
+
 
 WAGTAIL_PUBLISHED = Counter("wagtail_pages_published_total", "Wagtail pages published", ["tenant"])
 WAGTAIL_UNPUBLISHED = Counter(
@@ -161,15 +214,16 @@ def observe_request(
     db_time_seconds: float,
 ) -> None:
     route_guard, tenant_guard = _get_guards()
+    histograms = _get_histograms()
     route_label = route_guard.admit(route)
     tenant_label = tenant_guard.admit(tenant or "unknown")
     status_label = str(status)
     HTTP_REQUESTS_TOTAL.labels(method, route_label, status_label, tenant_label).inc()
-    HTTP_REQUEST_DURATION.labels(method, route_label, status_label, tenant_label).observe(
+    histograms.http_duration.labels(method, route_label, status_label, tenant_label).observe(
         duration_seconds
     )
-    DB_QUERIES_PER_REQUEST.labels(route_label, tenant_label).observe(db_queries)
-    DB_TIME_PER_REQUEST.labels(route_label, tenant_label).observe(db_time_seconds)
+    histograms.db_queries.labels(route_label, tenant_label).observe(db_queries)
+    histograms.db_time.labels(route_label, tenant_label).observe(db_time_seconds)
 
 
 _UNAUTH_WARNING_EMITTED = False
@@ -313,6 +367,7 @@ class metrics_view:  # noqa: N801 - align with Django-style class-based view
             denied = _check_metrics_auth(request)
             if denied is not None:
                 return denied
+            _get_histograms()  # HELP/TYPE lines exist before the first request
             output = generate_latest(_build_registry()) if is_multiprocess() else generate_latest()
             return cls._build_response(output)
 
