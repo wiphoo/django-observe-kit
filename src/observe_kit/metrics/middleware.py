@@ -1,6 +1,7 @@
 from __future__ import annotations
 
-from typing import TYPE_CHECKING
+import logging
+from typing import TYPE_CHECKING, Any, Callable
 
 from django.utils.deprecation import MiddlewareMixin
 
@@ -8,13 +9,58 @@ if TYPE_CHECKING:
     from django.http import HttpRequest, HttpResponse
 
 from ..context import get_request_context
-from .prometheus import observe_request
+from ..settings import get_observe_kit_settings
+from .prometheus import HTTP_REQUESTS_IN_PROGRESS, observe_request
+
+logger = logging.getLogger(__name__)
+
+_IN_PROGRESS_FLAG = "_observe_kit_in_progress"
 
 
 class PrometheusRequestMiddleware(MiddlewareMixin):
-    """Record per-request HTTP and DB metrics."""
+    """Record per-request HTTP and DB metrics and the in-flight requests gauge."""
+
+    def __init__(self, get_response: Callable[..., Any]) -> None:
+        super().__init__(get_response)
+        self._track_in_progress = get_observe_kit_settings().metrics_in_progress
+
+    def __call__(self, request: "HttpRequest") -> Any:
+        if self.async_mode:
+            return super().__call__(request)  # coroutine; __acall__ owns the release
+        try:
+            return super().__call__(request)
+        finally:
+            self._release(request)
+
+    async def __acall__(self, request: "HttpRequest") -> Any:
+        # CancelledError (ASGI client disconnect) and other BaseExceptions skip
+        # process_response, so release here as the safety net.
+        try:
+            return await super().__acall__(request)
+        finally:
+            self._release(request)
+
+    def process_request(self, request: "HttpRequest") -> None:
+        if not self._track_in_progress:
+            return None
+        try:
+            HTTP_REQUESTS_IN_PROGRESS.inc()
+            setattr(request, _IN_PROGRESS_FLAG, True)
+        except Exception as e:
+            logger.warning("Failed to track in-flight request", extra={"error": str(e)})
+        return None
+
+    def _release(self, request: "HttpRequest") -> None:
+        """Decrement once per tracked request; the request flag makes it idempotent."""
+        if not request.__dict__.pop(_IN_PROGRESS_FLAG, False):
+            return
+        try:
+            HTTP_REQUESTS_IN_PROGRESS.dec()
+        except Exception as e:
+            logger.warning("Failed to release in-flight request", extra={"error": str(e)})
 
     def process_response(self, request: "HttpRequest", response: "HttpResponse") -> "HttpResponse":
+        self._release(request)
         try:
             context = get_request_context()
             duration_ms = context.duration_ms or 0.0
@@ -32,8 +78,5 @@ class PrometheusRequestMiddleware(MiddlewareMixin):
                 db_time_seconds=context.db_time_ms / 1000,
             )
         except Exception as e:
-            import logging
-
-            logger = logging.getLogger(__name__)
             logger.warning("Failed to record metrics", extra={"error": str(e)}, exc_info=True)
         return response

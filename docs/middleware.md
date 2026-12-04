@@ -37,7 +37,7 @@ Django middleware semantics:
 |---|---|---|---|---|---|---|
 | 1 | `TraceContextMiddleware` | Extracts W3C `traceparent` (only when [`TRUST_INCOMING_TRACE_CONTEXT`](configuration.md#request-handling) is on), starts a `SERVER` span, sets HTTP attributes, stores span on request. | — | Sets `http.response.status_code`, span status, adds `X-Trace-Id` response header, ends span, resets context. | `route` (from later DRF detection) | `trace_id`, `span_id` |
 | 2 | `RequestLoggingMiddleware` | — | — | Emits the JSON `request_complete` log via `observe_kit.request`. | `status` | — |
-| 3 | `PrometheusRequestMiddleware` | — | — | Records HTTP & DB Prometheus metrics for the request. | `method`, `route`, `path`, `status`, `duration_ms`, `tenant_id`, `db_queries`, `db_time_ms` | — |
+| 3 | `PrometheusRequestMiddleware` | — | — | Counts the request in `http_requests_in_progress` (from `process_request`), then records HTTP & DB Prometheus metrics for it. | `method`, `route`, `path`, `status`, `duration_ms`, `tenant_id`, `db_queries`, `db_time_ms` | — |
 | 4 | `RequestContextMiddleware` | Builds a fresh `RequestContext` (method, path, sanitized headers/query params, user, tenant, framework). Starts the request timer and optional `QueryRecorder`. | Populates `route` from `resolver_match`. | Finalizes `status`, `duration_ms`, `db_queries`, `db_time_ms`. Removes DB wrappers. | — | All the above |
 | 5 | `UserLoggingContextMiddleware` | Re-binds the `ContextVar` to the per-request context so log filters see it. | — | — | — | — |
 | 6 | `DRFIntegrationMiddleware` *(optional)* | — | Detects DRF ViewSet action and rewrites span name to `drf.<ViewSet>.<action>`. | — | — | `route` |

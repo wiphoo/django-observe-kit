@@ -5,6 +5,7 @@ from .db import QueryRecorder, wrap_connections
 from .middleware import PrometheusRequestMiddleware
 from .prometheus import (
     AUDIT_EVENTS,
+    HTTP_REQUESTS_IN_PROGRESS,
     HTTP_REQUESTS_TOTAL,
     WAGTAIL_DELETED,
     WAGTAIL_PUBLISHED,
@@ -30,6 +31,7 @@ __all__ = [
     "AUDIT_EVENTS",
     "DB_QUERIES_PER_REQUEST",
     "DB_TIME_PER_REQUEST",
+    "HTTP_REQUESTS_IN_PROGRESS",
     "HTTP_REQUESTS_TOTAL",
     "HTTP_REQUEST_DURATION",
     "WAGTAIL_DELETED",

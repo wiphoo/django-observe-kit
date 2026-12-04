@@ -7,7 +7,7 @@ import threading
 import warnings
 from typing import TYPE_CHECKING, Any, Callable, Mapping, NamedTuple, Optional
 
-from prometheus_client import CONTENT_TYPE_LATEST, Counter, Histogram, generate_latest
+from prometheus_client import CONTENT_TYPE_LATEST, Counter, Gauge, Histogram, generate_latest
 
 if TYPE_CHECKING:
     from prometheus_client import CollectorRegistry
@@ -119,6 +119,15 @@ def guard_tenant_label(value: Optional[str]) -> str:
 
 HTTP_REQUESTS_TOTAL = Counter(
     "http_requests_total", "Total HTTP requests", ["method", "route", "status", "tenant"]
+)
+
+
+# No labels: the route is unknown when a request starts and tenant is attacker-influenced.
+# ``livesum`` (ignored unless PROMETHEUS_MULTIPROC_DIR is set) sums live workers' values.
+HTTP_REQUESTS_IN_PROGRESS = Gauge(
+    "http_requests_in_progress",
+    "HTTP requests currently being handled",
+    multiprocess_mode="livesum",
 )
 
 

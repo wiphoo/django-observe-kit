@@ -14,6 +14,7 @@ All notable changes to this project will be documented in this file.
 
 ### Added
 
+- `http_requests_in_progress` gauge (#297): the number of requests being handled, with no labels. It is on by default, so every `/metrics` scrape gains one series; set `METRICS_IN_PROGRESS` to `False` (env `OBSERVE_KIT_METRICS_IN_PROGRESS`) to turn it off. It is released on every exit path, including a cancelled request on ASGI, and uses `multiprocess_mode="livesum"` with `PROMETHEUS_MULTIPROC_DIR`.
 - System checks for `PROMETHEUS_MULTIPROC_DIR`: `observe_kit.E002` (set after `prometheus_client` was imported, so storage is in memory), `observe_kit.E003` (set but empty) and the warning `observe_kit.W002` (not a writable directory); `/metrics` raises `ImproperlyConfigured` in the first and third case instead of an empty page, a startup warning when `WEB_CONCURRENCY` is above 1 and it is unset, and [`docs/metrics-multiprocess.md`](docs/metrics-multiprocess.md) with a gunicorn setup.
 
 ### Fixed

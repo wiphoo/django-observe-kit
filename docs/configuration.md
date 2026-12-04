@@ -92,6 +92,18 @@ Without `request.tenant.id` or a trusted `X-Tenant-ID`, the tenant ID is the fir
 
 Recommended for production: configure `"token"` mode and pass the token to your Prometheus scrape config under `authorization.credentials`. Use `"staff"` mode when only humans on the Django admin should be able to scrape.
 
+### In-flight requests gauge
+
+| Key | Type | Default | Env var | Notes |
+|---|---|---|---|---|
+| `METRICS_IN_PROGRESS` | `bool` | `True` | `OBSERVE_KIT_METRICS_IN_PROGRESS` | Emit `http_requests_in_progress`. Set `False` to emit no such series. |
+
+`http_requests_in_progress` is a gauge with no labels (one series): the number of requests being handled, as a saturation signal. It is on by default.
+
+- It counts a request from `PrometheusRequestMiddleware.process_request` to its `process_response`, and is also released if the request is cancelled (for example an ASGI client disconnect). Requests short-circuited by middleware listed before it are not counted.
+- A streamed response (`StreamingHttpResponse`) stops counting once its headers are ready, not when the body finishes.
+- With `PROMETHEUS_MULTIPROC_DIR` it uses `multiprocess_mode="livesum"`: `/metrics` sums the live workers. Without it, the value is the answering worker's own.
+
 ### Metrics histogram buckets
 
 | Key | Type | Default | Env var | Notes |
