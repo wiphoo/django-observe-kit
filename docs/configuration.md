@@ -92,6 +92,21 @@ Without `request.tenant.id` or a trusted `X-Tenant-ID`, the tenant ID is the fir
 
 Recommended for production: configure `"token"` mode and pass the token to your Prometheus scrape config under `authorization.credentials`. Use `"staff"` mode when only humans on the Django admin should be able to scrape.
 
+### Metrics histogram buckets
+
+| Key | Type | Default | Env var | Notes |
+|---|---|---|---|---|
+| `METRICS_DURATION_BUCKETS` | `list[float] \| str` | `(0.005, 0.01, 0.025, 0.05, 0.1, 0.25, 0.5, 1, 2.5, 5, 10)` | `OBSERVE_KIT_METRICS_DURATION_BUCKETS` | Upper bounds (seconds) of `http_request_duration_seconds`. |
+| `METRICS_DB_TIME_BUCKETS` | `list[float] \| str` | `(0.01, 0.05, 0.1, 0.25, 0.5, 1, 2, 5)` | `OBSERVE_KIT_METRICS_DB_TIME_BUCKETS` | Upper bounds (seconds) of `db_time_per_request_seconds`. |
+| `METRICS_DB_QUERIES_BUCKETS` | `list[float] \| str` | `(1, 5, 10, 25, 50, 100, 250)` | `OBSERVE_KIT_METRICS_DB_QUERIES_BUCKETS` | Upper bounds (queries) of `db_queries_per_request`. |
+
+A value is a list or tuple of numbers (numeric strings are accepted inside a list) or a comma-separated string such as `"0.005,0.01,0.05"` (whitespace is ignored). It must not be empty, and the numbers must be finite, greater than 0 and strictly increasing; do not add `+Inf`, it is appended automatically. An invalid value raises `MetricsBucketsError`, an `ImproperlyConfigured` subclass (never a silent fall back to the defaults) and is reported by `manage.py check` as `observe_kit.E004`. Buckets are validated only where they are used, so an invalid value does not affect other components: `/metrics` raises `MetricsBucketsError` naming the setting, the first observed request logs a warning and records no histogram, and `manage.py check` reports the error.
+
+- Buckets are read once, at first use in each process, so changing them needs a restart. With `PROMETHEUS_MULTIPROC_DIR`, also empty the directory, otherwise the old files keep the old `le` values (see [Multi-process servers](metrics-multiprocess.md)).
+- Whole numbers render as `le="1.0"` in `/metrics`.
+- Each label combination costs the number of buckets, plus 1 (`+Inf`), plus 2 (`_sum` and `_count`) series; for `http_request_duration_seconds` multiply by routes x methods x statuses x tenants. The default change from 7 to 11 buckets takes that histogram from 10 to 14 series per combination (about 40% more).
+- Upgrade note: the set of `le` values of `http_request_duration_seconds` changes. Quantile queries spanning the upgrade mix old and new buckets for a while; `le="0.1"` and every bound above it are kept. To keep the old buckets: `"METRICS_DURATION_BUCKETS": [0.1, 0.25, 0.5, 1, 2.5, 5, 10]`.
+
 ### Multi-process servers
 
 Under gunicorn or any server with several worker processes, set the `PROMETHEUS_MULTIPROC_DIR` environment variable (to an existing, writable, empty directory, before the app starts) so `/metrics` sums counters and histograms across workers. This is disabled by default (variable unset) and has no `OBSERVE_KIT` key. See [Multi-process servers](metrics-multiprocess.md) for the gunicorn setup and trade-offs.
