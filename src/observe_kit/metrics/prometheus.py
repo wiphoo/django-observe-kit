@@ -122,13 +122,38 @@ HTTP_REQUESTS_TOTAL = Counter(
 )
 
 
-# No labels: the route is unknown when a request starts and tenant is attacker-influenced.
-# ``livesum`` (ignored unless PROMETHEUS_MULTIPROC_DIR is set) sums live workers' values.
-HTTP_REQUESTS_IN_PROGRESS = Gauge(
-    "http_requests_in_progress",
-    "HTTP requests currently being handled",
-    multiprocess_mode="livesum",
-)
+_IN_PROGRESS: Optional[Gauge] = None
+_IN_PROGRESS_LOCK = threading.Lock()
+
+
+def get_in_progress_gauge() -> Gauge:
+    """Build the ``http_requests_in_progress`` gauge on first use.
+
+    Lazy so ``METRICS_IN_PROGRESS=False`` never registers it and ``/metrics`` (including the
+    multiprocess path, which reads files created at construction) emits no such series.
+    No labels: the route is unknown when a request starts and tenant is attacker-influenced.
+    ``livesum`` (ignored unless PROMETHEUS_MULTIPROC_DIR is set) sums live workers' values.
+    """
+    global _IN_PROGRESS
+    with _IN_PROGRESS_LOCK:
+        if _IN_PROGRESS is None:
+            _IN_PROGRESS = Gauge(
+                "http_requests_in_progress",
+                "HTTP requests currently being handled",
+                multiprocess_mode="livesum",
+            )
+    return _IN_PROGRESS
+
+
+def _reset_in_progress_for_tests() -> None:
+    """Unregister and drop the in-flight gauge (test-only helper)."""
+    global _IN_PROGRESS
+    from prometheus_client import REGISTRY
+
+    with _IN_PROGRESS_LOCK:
+        if _IN_PROGRESS is not None:
+            REGISTRY.unregister(_IN_PROGRESS)
+        _IN_PROGRESS = None
 
 
 class _Histograms(NamedTuple):
@@ -211,6 +236,8 @@ def __getattr__(name: str) -> Any:
     """Serve the public histogram names lazily (PEP 562)."""
     if name in _HISTOGRAM_NAMES:
         return getattr(_get_histograms(), _HISTOGRAM_NAMES[name])
+    if name == "HTTP_REQUESTS_IN_PROGRESS":
+        return get_in_progress_gauge()
     raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
 
 

@@ -197,3 +197,18 @@ def test_async_normal_and_cancelled_return_to_baseline(baseline: float) -> None:
     with pytest.raises(asyncio.CancelledError):
         asyncio.run(_async_middleware(disconnect)(_get()))
     assert _value() == baseline
+
+
+def test_setting_off_emits_no_series() -> None:
+    from prometheus_client import generate_latest
+
+    from observe_kit.metrics import prometheus as prom
+
+    prom._reset_in_progress_for_tests()
+    try:
+        with override_settings(OBSERVE_KIT={"METRICS_IN_PROGRESS": False}):
+            PrometheusRequestMiddleware(lambda r: HttpResponse())(_get())
+        assert b"http_requests_in_progress" not in generate_latest()
+    finally:
+        prom._reset_in_progress_for_tests()
+        prom.get_in_progress_gauge()

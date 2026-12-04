@@ -5,7 +5,6 @@ from .db import QueryRecorder, wrap_connections
 from .middleware import PrometheusRequestMiddleware
 from .prometheus import (
     AUDIT_EVENTS,
-    HTTP_REQUESTS_IN_PROGRESS,
     HTTP_REQUESTS_TOTAL,
     WAGTAIL_DELETED,
     WAGTAIL_PUBLISHED,
@@ -25,7 +24,14 @@ def __getattr__(name: str) -> Any:
     raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
 
 
-_LAZY = frozenset({"DB_QUERIES_PER_REQUEST", "DB_TIME_PER_REQUEST", "HTTP_REQUEST_DURATION"})
+_LAZY = frozenset(
+    {
+        "DB_QUERIES_PER_REQUEST",
+        "DB_TIME_PER_REQUEST",
+        "HTTP_REQUEST_DURATION",
+        "HTTP_REQUESTS_IN_PROGRESS",
+    }
+)
 
 __all__ = [
     "AUDIT_EVENTS",

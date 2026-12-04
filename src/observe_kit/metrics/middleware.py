@@ -3,6 +3,7 @@ from __future__ import annotations
 import logging
 from typing import TYPE_CHECKING, Any, Callable
 
+from asgiref.sync import iscoroutinefunction
 from django.utils.deprecation import MiddlewareMixin
 
 if TYPE_CHECKING:
@@ -10,7 +11,7 @@ if TYPE_CHECKING:
 
 from ..context import get_request_context
 from ..settings import get_observe_kit_settings
-from .prometheus import HTTP_REQUESTS_IN_PROGRESS, observe_request
+from .prometheus import get_in_progress_gauge, observe_request
 
 logger = logging.getLogger(__name__)
 
@@ -22,10 +23,12 @@ class PrometheusRequestMiddleware(MiddlewareMixin):
 
     def __init__(self, get_response: Callable[..., Any]) -> None:
         super().__init__(get_response)
-        self._track_in_progress = get_observe_kit_settings().metrics_in_progress
+        self._gauge = (
+            get_in_progress_gauge() if get_observe_kit_settings().metrics_in_progress else None
+        )
 
     def __call__(self, request: "HttpRequest") -> Any:
-        if self.async_mode:
+        if iscoroutinefunction(self):  # Django 4.2 has no ``async_mode``
             return super().__call__(request)  # coroutine; __acall__ owns the release
         try:
             return super().__call__(request)
@@ -43,10 +46,10 @@ class PrometheusRequestMiddleware(MiddlewareMixin):
             self._release(request)
 
     def process_request(self, request: "HttpRequest") -> None:
-        if not self._track_in_progress:
+        if self._gauge is None:
             return None
         try:
-            HTTP_REQUESTS_IN_PROGRESS.inc()
+            self._gauge.inc()
             setattr(request, _IN_PROGRESS_FLAG, True)
         except Exception as e:
             logger.warning("Failed to track in-flight request", extra={"error": str(e)})
@@ -54,10 +57,10 @@ class PrometheusRequestMiddleware(MiddlewareMixin):
 
     def _release(self, request: "HttpRequest") -> None:
         """Decrement once per tracked request; the request flag makes it idempotent."""
-        if not request.__dict__.pop(_IN_PROGRESS_FLAG, False):
+        if self._gauge is None or not request.__dict__.pop(_IN_PROGRESS_FLAG, False):
             return
         try:
-            HTTP_REQUESTS_IN_PROGRESS.dec()
+            self._gauge.dec()
         except Exception as e:
             logger.warning("Failed to release in-flight request", extra={"error": str(e)})
 
