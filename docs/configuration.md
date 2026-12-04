@@ -100,7 +100,7 @@ Recommended for production: configure `"token"` mode and pass the token to your 
 
 `http_requests_in_progress` is a gauge with no labels (one series): the number of requests being handled, as a saturation signal. It is on by default.
 
-- It counts a request from `PrometheusRequestMiddleware.process_request` to its `process_response`, and is also released if the request is cancelled (for example an ASGI client disconnect). Requests short-circuited by middleware listed before it are not counted.
+- It counts a request from `PrometheusRequestMiddleware.process_request` to its `process_response`, and is also released on an exception or if the request is cancelled (for example an ASGI client disconnect). A cancellation landing in the microsecond window while the increment runs in the worker thread can leave the gauge one too high until the worker restarts. Requests short-circuited by middleware listed before it are not counted.
 - A streamed response (`StreamingHttpResponse`) stops counting once its headers are ready, not when the body finishes.
 - With `PROMETHEUS_MULTIPROC_DIR` it uses `multiprocess_mode="livesum"`: `/metrics` sums the live workers. Without it, the value is the answering worker's own.
 

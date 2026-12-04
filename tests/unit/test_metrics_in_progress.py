@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import dataclasses
 from typing import Any, Callable, Iterator, Optional
 from unittest.mock import patch
 
@@ -16,7 +17,7 @@ from prometheus_client import REGISTRY
 
 from observe_kit.context import reset_request_context
 from observe_kit.metrics import HTTP_REQUESTS_IN_PROGRESS, PrometheusRequestMiddleware
-from observe_kit.settings import get_observe_kit_settings
+from observe_kit.settings import ObserveKitSettings, get_observe_kit_settings
 
 
 def _value() -> float:
@@ -71,6 +72,13 @@ def test_setting_resolution(
         monkeypatch.setenv("OBSERVE_KIT_METRICS_IN_PROGRESS", env)
     with override_settings(OBSERVE_KIT=config):
         assert get_observe_kit_settings().metrics_in_progress is expected
+
+
+def test_dataclass_default_is_on() -> None:
+    field = next(
+        f for f in dataclasses.fields(ObserveKitSettings) if f.name == "metrics_in_progress"
+    )
+    assert field.default is True
 
 
 # --- middleware ----------------------------------------------------------------------------

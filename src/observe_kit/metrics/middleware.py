@@ -33,8 +33,10 @@ class PrometheusRequestMiddleware(MiddlewareMixin):
             self._release(request)
 
     async def __acall__(self, request: "HttpRequest") -> Any:
-        # CancelledError (ASGI client disconnect) and other BaseExceptions skip
-        # process_response, so release here as the safety net.
+        # Single release point: also covers CancelledError (ASGI client disconnect) and
+        # other BaseExceptions, which skip process_response. Known gap: a cancellation
+        # landing while inc() runs in Django's sync_to_async worker thread finds no flag
+        # here, so the gauge can stay one too high until the worker restarts.
         try:
             return await super().__acall__(request)
         finally:
@@ -60,7 +62,6 @@ class PrometheusRequestMiddleware(MiddlewareMixin):
             logger.warning("Failed to release in-flight request", extra={"error": str(e)})
 
     def process_response(self, request: "HttpRequest", response: "HttpResponse") -> "HttpResponse":
-        self._release(request)
         try:
             context = get_request_context()
             duration_ms = context.duration_ms or 0.0
