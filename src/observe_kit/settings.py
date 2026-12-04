@@ -21,7 +21,7 @@ from __future__ import annotations
 import math
 import os
 from dataclasses import dataclass
-from typing import Dict, FrozenSet, List, Optional, Tuple, cast
+from typing import Dict, FrozenSet, List, NamedTuple, Optional, Tuple, cast
 
 from django.core.exceptions import ImproperlyConfigured
 
@@ -83,6 +83,40 @@ def parse_buckets(setting: str, raw: object) -> Tuple[float, ...]:
     if any(a >= b for a, b in zip(values, values[1:])):
         raise fail("buckets must be strictly increasing")
     return tuple(values)
+
+
+class MetricsBuckets(NamedTuple):
+    """Validated histogram bucket bounds (see :func:`get_metrics_buckets`)."""
+
+    duration: Tuple[float, ...]
+    db_time: Tuple[float, ...]
+    db_queries: Tuple[float, ...]
+
+
+def get_metrics_buckets() -> MetricsBuckets:
+    """Read and validate the ``METRICS_*_BUCKETS`` settings.
+
+    Kept out of :func:`get_observe_kit_settings` so a bad bucket value only affects the
+    metrics code that uses it (``/metrics``, the first observed request and
+    ``manage.py check``), never other components. Raises :class:`MetricsBucketsError`.
+    """
+    try:
+        from django.conf import settings as django_settings
+
+        raw_config = getattr(django_settings, "OBSERVE_KIT", None)
+    except Exception:
+        raw_config = None
+    user_config: dict[str, object] = raw_config if isinstance(raw_config, dict) else {}
+
+    def read(name: str, default: Tuple[float, ...]) -> Tuple[float, ...]:
+        raw = user_config[name] if name in user_config else os.environ.get(f"OBSERVE_KIT_{name}")
+        return default if raw is None else parse_buckets(name, raw)
+
+    return MetricsBuckets(
+        duration=read("METRICS_DURATION_BUCKETS", DEFAULT_DURATION_BUCKETS),
+        db_time=read("METRICS_DB_TIME_BUCKETS", DEFAULT_DB_TIME_BUCKETS),
+        db_queries=read("METRICS_DB_QUERIES_BUCKETS", DEFAULT_DB_QUERIES_BUCKETS),
+    )
 
 
 @dataclass
@@ -210,15 +244,6 @@ class ObserveKitSettings:
     anything else is treated as "no tenant". ``request.tenant`` and the host
     subdomain are unaffected.
     """
-
-    metrics_duration_buckets: Tuple[float, ...] = DEFAULT_DURATION_BUCKETS
-    """Upper bounds of ``http_request_duration_seconds``."""
-
-    metrics_db_time_buckets: Tuple[float, ...] = DEFAULT_DB_TIME_BUCKETS
-    """Upper bounds of ``db_time_per_request_seconds``."""
-
-    metrics_db_queries_buckets: Tuple[float, ...] = DEFAULT_DB_QUERIES_BUCKETS
-    """Upper bounds of ``db_queries_per_request``."""
 
     @property
     def effective_pii_levels(self) -> Dict[str, str]:
@@ -356,10 +381,6 @@ def get_observe_kit_settings() -> ObserveKitSettings:
     raw_metrics_token = _get("METRICS_TOKEN", "OBSERVE_KIT_METRICS_TOKEN", None)
     metrics_token = str(raw_metrics_token) if raw_metrics_token else None
 
-    def _buckets(name: str, default: Tuple[float, ...]) -> Tuple[float, ...]:
-        raw = _get(name, f"OBSERVE_KIT_{name}", default=None)
-        return default if raw is None else parse_buckets(name, raw)
-
     return ObserveKitSettings(
         configured=configured,
         service_name=_get("SERVICE_NAME", "OTEL_SERVICE_NAME") or None,  # type: ignore[arg-type]
@@ -385,11 +406,6 @@ def get_observe_kit_settings() -> ObserveKitSettings:
         validate_middleware_order=validate_middleware_order,
         metrics_max_label_cardinality=metrics_max_label_cardinality,
         tenant_header_trusted=tenant_header_trusted,
-        metrics_duration_buckets=_buckets("METRICS_DURATION_BUCKETS", DEFAULT_DURATION_BUCKETS),
-        metrics_db_time_buckets=_buckets("METRICS_DB_TIME_BUCKETS", DEFAULT_DB_TIME_BUCKETS),
-        metrics_db_queries_buckets=_buckets(
-            "METRICS_DB_QUERIES_BUCKETS", DEFAULT_DB_QUERIES_BUCKETS
-        ),
     )
 
 

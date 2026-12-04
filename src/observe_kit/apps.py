@@ -120,15 +120,9 @@ class ObserveKitConfig(AppConfig):
         themselves — this method is a no-op when ``OBSERVE_KIT`` is absent.
         """
         from . import checks  # noqa: F401  (registers system checks)
-        from .settings import MetricsBucketsError, get_observe_kit_settings
+        from .settings import get_observe_kit_settings
 
-        try:
-            cfg = get_observe_kit_settings()
-        except MetricsBucketsError as exc:
-            # Other invalid settings (e.g. METRICS_AUTH) still stop startup. Bad buckets only
-            # skip auto-init so `manage.py check` can report observe_kit.E004.
-            logger.error("observe_kit: invalid configuration, skipping auto-init: %s", exc)
-            return
+        cfg = get_observe_kit_settings()
 
         if not cfg.configured or not cfg.enabled:
             return

@@ -150,29 +150,39 @@ def _get_histograms() -> _Histograms:
         return _HISTOGRAMS
     with _HISTOGRAMS_LOCK:
         if _HISTOGRAMS is None:
-            from observe_kit.settings import get_observe_kit_settings
+            from observe_kit.settings import get_metrics_buckets
 
-            cfg = get_observe_kit_settings()
-            _HISTOGRAMS = _Histograms(
-                http_duration=Histogram(
-                    "http_request_duration_seconds",
-                    "HTTP request duration in seconds",
-                    ["method", "route", "status", "tenant"],
-                    buckets=cfg.metrics_duration_buckets,
-                ),
-                db_queries=Histogram(
-                    "db_queries_per_request",
-                    "Database queries executed per request",
-                    ["route", "tenant"],
-                    buckets=cfg.metrics_db_queries_buckets,
-                ),
-                db_time=Histogram(
-                    "db_time_per_request_seconds",
-                    "Database time spent per request",
-                    ["route", "tenant"],
-                    buckets=cfg.metrics_db_time_buckets,
-                ),
-            )
+            buckets = get_metrics_buckets()  # raises MetricsBucketsError naming the setting
+            built: list[Histogram] = []
+            try:
+                for name, doc, labels, bounds in (
+                    (
+                        "http_request_duration_seconds",
+                        "HTTP request duration in seconds",
+                        ["method", "route", "status", "tenant"],
+                        buckets.duration,
+                    ),
+                    (
+                        "db_queries_per_request",
+                        "Database queries executed per request",
+                        ["route", "tenant"],
+                        buckets.db_queries,
+                    ),
+                    (
+                        "db_time_per_request_seconds",
+                        "Database time spent per request",
+                        ["route", "tenant"],
+                        buckets.db_time,
+                    ),
+                ):
+                    built.append(Histogram(name, doc, labels, buckets=bounds))
+            except BaseException:
+                from prometheus_client import REGISTRY
+
+                for hist in built:  # a retry must not hit "Duplicated timeseries"
+                    REGISTRY.unregister(hist)
+                raise
+            _HISTOGRAMS = _Histograms(*built)
     return _HISTOGRAMS
 
 
@@ -214,11 +224,11 @@ def observe_request(
     db_time_seconds: float,
 ) -> None:
     route_guard, tenant_guard = _get_guards()
-    histograms = _get_histograms()
     route_label = route_guard.admit(route)
     tenant_label = tenant_guard.admit(tenant or "unknown")
     status_label = str(status)
     HTTP_REQUESTS_TOTAL.labels(method, route_label, status_label, tenant_label).inc()
+    histograms = _get_histograms()
     histograms.http_duration.labels(method, route_label, status_label, tenant_label).observe(
         duration_seconds
     )

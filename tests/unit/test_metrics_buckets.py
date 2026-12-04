@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from typing import Any
+from unittest.mock import patch
 
 import pytest
 from django.test import override_settings
@@ -12,6 +13,7 @@ from observe_kit.settings import (
     DEFAULT_DB_TIME_BUCKETS,
     DEFAULT_DURATION_BUCKETS,
     MetricsBucketsError,
+    get_metrics_buckets,
     get_observe_kit_settings,
 )
 
@@ -29,14 +31,14 @@ SETTING_NAMES = [
 
 def test_defaults_when_unset() -> None:
     with override_settings(OBSERVE_KIT={}):
-        cfg = get_observe_kit_settings()
-    assert cfg.metrics_duration_buckets == (0.005, 0.01, 0.025, 0.05, 0.1, 0.25, 0.5, 1, 2.5, 5, 10)
-    assert cfg.metrics_duration_buckets == DEFAULT_DURATION_BUCKETS
-    assert cfg.metrics_duration_buckets[0] <= 0.05
-    assert cfg.metrics_db_time_buckets == (0.01, 0.05, 0.1, 0.25, 0.5, 1, 2, 5)
-    assert cfg.metrics_db_time_buckets == DEFAULT_DB_TIME_BUCKETS
-    assert cfg.metrics_db_queries_buckets == (1, 5, 10, 25, 50, 100, 250)
-    assert cfg.metrics_db_queries_buckets == DEFAULT_DB_QUERIES_BUCKETS
+        cfg = get_metrics_buckets()
+    assert cfg.duration == (0.005, 0.01, 0.025, 0.05, 0.1, 0.25, 0.5, 1, 2.5, 5, 10)
+    assert cfg.duration == DEFAULT_DURATION_BUCKETS
+    assert cfg.duration[0] <= 0.05
+    assert cfg.db_time == (0.01, 0.05, 0.1, 0.25, 0.5, 1, 2, 5)
+    assert cfg.db_time == DEFAULT_DB_TIME_BUCKETS
+    assert cfg.db_queries == (1, 5, 10, 25, 50, 100, 250)
+    assert cfg.db_queries == DEFAULT_DB_QUERIES_BUCKETS
 
 
 @pytest.mark.parametrize(
@@ -50,7 +52,7 @@ def test_defaults_when_unset() -> None:
 )
 def test_valid_list_tuple_and_string(raw: Any, expected: tuple[float, ...]) -> None:
     with override_settings(OBSERVE_KIT={"METRICS_DURATION_BUCKETS": raw}):
-        assert get_observe_kit_settings().metrics_duration_buckets == expected
+        assert get_metrics_buckets().duration == expected
 
 
 def test_env_string_parsing_and_dict_precedence(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -58,12 +60,12 @@ def test_env_string_parsing_and_dict_precedence(monkeypatch: pytest.MonkeyPatch)
     monkeypatch.setenv("OBSERVE_KIT_METRICS_DB_TIME_BUCKETS", "0.2,0.4")
     monkeypatch.setenv("OBSERVE_KIT_METRICS_DB_QUERIES_BUCKETS", "3,9")
     with override_settings(OBSERVE_KIT={}):
-        cfg = get_observe_kit_settings()
-    assert cfg.metrics_duration_buckets == (0.01, 0.5, 2.0)
-    assert cfg.metrics_db_time_buckets == (0.2, 0.4)
-    assert cfg.metrics_db_queries_buckets == (3.0, 9.0)
+        cfg = get_metrics_buckets()
+    assert cfg.duration == (0.01, 0.5, 2.0)
+    assert cfg.db_time == (0.2, 0.4)
+    assert cfg.db_queries == (3.0, 9.0)
     with override_settings(OBSERVE_KIT={"METRICS_DURATION_BUCKETS": [7]}):
-        assert get_observe_kit_settings().metrics_duration_buckets == (7.0,)
+        assert get_metrics_buckets().duration == (7.0,)
 
 
 INVALID = [
@@ -89,7 +91,9 @@ INVALID = [
 def test_invalid_rejected(name: str, bad: Any) -> None:
     with override_settings(OBSERVE_KIT={name: bad}):
         with pytest.raises(MetricsBucketsError, match=name):
-            get_observe_kit_settings()
+            get_metrics_buckets()
+        # Bad buckets never affect the shared settings loader (other components use it).
+        get_observe_kit_settings()
 
 
 # ---------------------------------------------------------------------------
@@ -137,13 +141,40 @@ def test_run_checks_includes_e004() -> None:
         assert "observe_kit.E004" in {m.id for m in run_checks()}
 
 
-def test_ready_does_not_raise_on_invalid_buckets(caplog: pytest.LogCaptureFixture) -> None:
+def test_ready_does_not_raise_on_invalid_buckets() -> None:
     from django.apps import apps
 
     with override_settings(OBSERVE_KIT={"METRICS_DURATION_BUCKETS": [0]}):
-        with caplog.at_level("ERROR", logger="observe_kit.apps"):
-            apps.get_app_config("observe_kit").ready()
-    assert "METRICS_DURATION_BUCKETS" in caplog.text
+        with patch("observe_kit.logging.configure_logging") as configure:
+            with patch("observe_kit.otel.init_tracing"), patch("observe_kit.sentry.init_sentry"):
+                apps.get_app_config("observe_kit").ready()
+    configure.assert_called_once()  # initialisation is not skipped
+
+
+def test_invalid_buckets_do_not_break_other_components() -> None:
+    from observe_kit.context_middleware import RequestContextMiddleware
+
+    with override_settings(OBSERVE_KIT={"METRICS_DURATION_BUCKETS": "fast"}):
+        get_observe_kit_settings()
+        RequestContextMiddleware(lambda request: None)
+
+
+def test_request_served_with_invalid_buckets(
+    fresh_histograms: Any, caplog: pytest.LogCaptureFixture
+) -> None:
+    from django.http import HttpResponse
+    from django.test import RequestFactory
+
+    from observe_kit.metrics.middleware import PrometheusRequestMiddleware
+
+    def view(request: Any) -> HttpResponse:
+        return HttpResponse("ok")
+
+    handler = PrometheusRequestMiddleware(view)
+    with override_settings(OBSERVE_KIT={"METRICS_DURATION_BUCKETS": "fast"}):
+        response = handler(RequestFactory().get("/page"))
+    assert response.status_code == 200
+    assert "Failed to record metrics" in caplog.text
 
 
 def test_ready_still_raises_on_invalid_metrics_auth() -> None:
@@ -266,3 +297,38 @@ def test_public_names_still_importable(fresh_histograms: Any) -> None:
         assert fresh_histograms.DB_TIME_PER_REQUEST is hist.db_time
     with pytest.raises(AttributeError):
         metrics.NOPE  # noqa: B018
+
+
+def test_get_histograms_raises_on_invalid_buckets(fresh_histograms: Any) -> None:
+    with override_settings(OBSERVE_KIT={"METRICS_DB_TIME_BUCKETS": "x"}):
+        with pytest.raises(MetricsBucketsError, match="METRICS_DB_TIME_BUCKETS"):
+            fresh_histograms._get_histograms()
+        with pytest.raises(MetricsBucketsError, match="METRICS_DB_TIME_BUCKETS"):
+            _scrape()
+
+
+def test_failed_build_leaves_registry_clean_and_retry_succeeds(fresh_histograms: Any) -> None:
+    from unittest.mock import patch
+
+    from prometheus_client import REGISTRY, Histogram
+
+    real = Histogram
+    calls = {"n": 0}
+
+    def flaky(*args: Any, **kwargs: Any) -> Any:
+        calls["n"] += 1
+        if calls["n"] == 2:
+            raise RuntimeError("boom")
+        return real(*args, **kwargs)
+
+    names = (
+        "http_request_duration_seconds",
+        "db_queries_per_request",
+        "db_time_per_request_seconds",
+    )
+    with override_settings(OBSERVE_KIT={}):
+        with patch.object(fresh_histograms, "Histogram", flaky):
+            with pytest.raises(RuntimeError):
+                fresh_histograms._get_histograms()
+        assert not any(n in REGISTRY._names_to_collectors for n in names)
+        assert fresh_histograms._get_histograms() is not None

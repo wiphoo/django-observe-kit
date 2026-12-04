@@ -12,12 +12,10 @@ from django.core.exceptions import ImproperlyConfigured
 @register()  # type: ignore[untyped-decorator]
 def check_metrics_auth(app_configs: Any, **kwargs: Any) -> List[CheckMessage]:
     """Report an invalid ``METRICS_AUTH`` and a token mode without a token."""
-    from observe_kit.settings import MetricsBucketsError, get_observe_kit_settings
+    from observe_kit.settings import get_observe_kit_settings
 
     try:
         cfg = get_observe_kit_settings()
-    except MetricsBucketsError:
-        return []  # reported by check_metrics_buckets
     except ImproperlyConfigured as exc:
         return [
             Error(
@@ -41,10 +39,10 @@ def check_metrics_auth(app_configs: Any, **kwargs: Any) -> List[CheckMessage]:
 @register()  # type: ignore[untyped-decorator]
 def check_metrics_buckets(app_configs: Any, **kwargs: Any) -> List[CheckMessage]:
     """Report an invalid ``METRICS_*_BUCKETS`` setting (``E002`` and ``E003`` are taken)."""
-    from observe_kit.settings import MetricsBucketsError, get_observe_kit_settings
+    from observe_kit.settings import MetricsBucketsError, get_metrics_buckets
 
     try:
-        get_observe_kit_settings()
+        get_metrics_buckets()
     except MetricsBucketsError as exc:
         return [
             Error(
@@ -53,8 +51,6 @@ def check_metrics_buckets(app_configs: Any, **kwargs: Any) -> List[CheckMessage]
                 id="observe_kit.E004",
             )
         ]
-    except ImproperlyConfigured:
-        pass  # another setting is invalid; its own check reports it
     return []
 
 
