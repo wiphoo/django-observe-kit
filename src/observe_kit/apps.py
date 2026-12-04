@@ -1,7 +1,8 @@
 from __future__ import annotations
 
 import logging
-from typing import Sequence
+import os
+from typing import Mapping, Sequence
 
 from django.apps import AppConfig
 
@@ -42,6 +43,17 @@ _MIDDLEWARE_ORDER_EDGES: tuple[tuple[str, str], ...] = (
     (_OTEL, _SENTRY),  # Sentry scope needs trace context
     (_USER, _SENTRY),  # Sentry scope needs user_id
 )
+
+
+def _multiple_workers_without_multiprocess(environ: Mapping[str, str]) -> bool:
+    """True when ``WEB_CONCURRENCY`` > 1 but no multiprocess metrics directory is set."""
+    try:
+        workers = int(environ.get("WEB_CONCURRENCY", ""))
+    except ValueError:
+        return False
+    from observe_kit.metrics.prometheus import effective_multiprocess_env
+
+    return workers > 1 and not effective_multiprocess_env(environ)
 
 
 def _validate_middleware_order(middleware: Sequence[str]) -> list[str]:
@@ -127,6 +139,14 @@ class ObserveKitConfig(AppConfig):
                 "observe_kit: TRUSTED_PROXIES is set to ['*'], which trusts any proxy for "
                 "X-Forwarded-For. This can allow clients to spoof their IP address. "
                 "Consider restricting to explicit proxy IPs in production."
+            )
+
+        if _multiple_workers_without_multiprocess(os.environ):
+            logger.warning(
+                "observe_kit: WEB_CONCURRENCY=%s but PROMETHEUS_MULTIPROC_DIR is not set; "
+                "/metrics counters will be per-worker and non-monotonic. "
+                "See docs/metrics-multiprocess.md.",
+                os.environ.get("WEB_CONCURRENCY"),
             )
 
         # Validate MIDDLEWARE order (advisory; never raises).

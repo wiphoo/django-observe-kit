@@ -10,7 +10,9 @@ from .prometheus import (
     WAGTAIL_PUBLISHED,
     WAGTAIL_UNPUBLISHED,
     guard_tenant_label,
+    is_multiprocess,
     metrics_view,
+    multiprocess_dir,
     observe_request,
 )
 
@@ -26,7 +28,9 @@ __all__ = [
     "PrometheusRequestMiddleware",
     "QueryRecorder",
     "guard_tenant_label",
+    "is_multiprocess",
     "metrics_view",
+    "multiprocess_dir",
     "observe_request",
     "wrap_connections",
 ]

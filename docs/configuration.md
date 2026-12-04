@@ -92,6 +92,10 @@ Without `request.tenant.id` or a trusted `X-Tenant-ID`, the tenant ID is the fir
 
 Recommended for production: configure `"token"` mode and pass the token to your Prometheus scrape config under `authorization.credentials`. Use `"staff"` mode when only humans on the Django admin should be able to scrape.
 
+### Multi-process servers
+
+Under gunicorn or any server with several worker processes, set the `PROMETHEUS_MULTIPROC_DIR` environment variable (to an existing, writable, empty directory, before the app starts) so `/metrics` sums counters and histograms across workers. This is disabled by default (variable unset) and has no `OBSERVE_KIT` key. See [Multi-process servers](metrics-multiprocess.md) for the gunicorn setup and trade-offs.
+
 ### Master switch
 
 | Key | Type | Default | Env var | Notes |

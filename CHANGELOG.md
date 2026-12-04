@@ -8,6 +8,14 @@ All notable changes to this project will be documented in this file.
 
 - **Data under keys other than `form`, `headers`, `query_string`, `cookies` and `data` is no longer treated as name/value pairs.** Until now a list of `[key, value]` pairs under any key was scrubbed by name (a pair named `authorization` dropped, `email` masked, `password` redacted), which also altered positional data such as `[["authorization", "GET"], ["z", "1"]]` and changed its length. Now only a pair list under one of those five keys (case-insensitive, and nested below them) gets that treatment; anywhere else it is kept as a positional array. This applies to `sanitize_body`, log records, `audit()` payloads and Sentry events. **If you attach credentials as a pair list under another key, they are now sent as they are**: use a dict, or put them under one of those keys. Sentry's own pair-list fields (`request.headers`, `query_string`, `cookies`, `data`, `tags`) are unchanged. See [Body sanitization](https://github.com/wiphoo/django-observe-kit/blob/main/docs/pii.md#body-sanitization). Part of #97.
 
+### Added
+
+- System checks for `PROMETHEUS_MULTIPROC_DIR`: `observe_kit.E002` (set after `prometheus_client` was imported, so storage is in memory), `observe_kit.E003` (set but empty) and the warning `observe_kit.W002` (not a writable directory); `/metrics` raises `ImproperlyConfigured` in the first and third case instead of an empty page, a startup warning when `WEB_CONCURRENCY` is above 1 and it is unset, and [`docs/metrics-multiprocess.md`](docs/metrics-multiprocess.md) with a gunicorn setup.
+
+### Fixed
+
+- `/metrics` now serves summed, monotonic counters and histograms across worker processes when `PROMETHEUS_MULTIPROC_DIR` is set (#294). Before, it returned only the answering worker's data. Behaviour change: projects that already export the variable now get the multiprocess registry on `/metrics`; a missing directory raises `ImproperlyConfigured` instead of serving per-worker data. `process_*` and `python_gc_*` metrics are absent in that mode.
+
 ## [0.1.1] - 2026-11-29
 
 **0.1.0 users should upgrade.** This release fixes cases where secrets reached Sentry: credentials in data your application attaches, and some `token=...` text. It does not close every leak. Scrubbing is still a safety net with [documented gaps](https://github.com/wiphoo/django-observe-kit/blob/main/docs/pii.md#known-limitations).
