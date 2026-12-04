@@ -49,8 +49,7 @@ def check_multiprocess_dir(app_configs: Any, **kwargs: Any) -> List[CheckMessage
             f"PROMETHEUS_MULTIPROC_DIR={path!r} is not an existing writable directory; "
             "/metrics cannot aggregate worker processes.",
             hint=(
-                "Create the directory (writable, empty at start) "
-                "or unset PROMETHEUS_MULTIPROC_DIR."
+                "Create the directory (writable, empty at start) or unset PROMETHEUS_MULTIPROC_DIR."
             ),
             id="observe_kit.E002",
         )

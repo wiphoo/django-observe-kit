@@ -1,0 +1,79 @@
+# Multi-process servers (gunicorn, uWSGI)
+
+By default each worker process keeps its own metrics in memory. With several workers,
+every scrape of `/metrics` is answered by one worker only, so counters and histograms
+jump up and down between scrapes and `rate()` is wrong. Multiprocess mode fixes this:
+all workers write to files in a shared directory and `/metrics` sums them.
+
+## Activation
+
+Multiprocess mode is **disabled by default**. It is on if and only if the
+`PROMETHEUS_MULTIPROC_DIR` environment variable is set to a non-empty value. There is no
+`OBSERVE_KIT` setting for it.
+
+- Set it in the process environment (container, systemd unit, shell), **not** in
+  `settings.py`. `prometheus_client` chooses its storage when it is first imported, so the
+  variable must exist before the application imports it.
+- The directory must exist, be writable by every worker, and be empty when the server starts.
+- A missing or unwritable directory makes `/metrics` raise `ImproperlyConfigured` and
+  `manage.py check` report `observe_kit.E002`. It never returns an empty page.
+- Use a non-empty value. `prometheus_client` itself treats a variable that is set but empty
+  as "enabled", while this package treats it as disabled; do not export it empty.
+- `METRICS_AUTH` applies exactly as before.
+
+## gunicorn
+
+```bash
+export PROMETHEUS_MULTIPROC_DIR=/tmp/prometheus_multiproc
+gunicorn -c gunicorn.conf.py myproject.wsgi
+```
+
+`gunicorn.conf.py`:
+
+```python
+import glob
+import os
+
+from prometheus_client import multiprocess
+
+
+def on_starting(server):
+    path = os.environ["PROMETHEUS_MULTIPROC_DIR"]
+    os.makedirs(path, exist_ok=True)
+    for stale in glob.glob(os.path.join(path, "*.db")):
+        os.remove(stale)
+
+
+def child_exit(server, worker):
+    multiprocess.mark_process_dead(worker.pid)
+```
+
+In Kubernetes, mount an `emptyDir` volume at that path: it is per pod, writable, and wiped
+on restart, which gives the clean start the directory needs.
+
+## Trade-offs
+
+- Metrics are stored in memory-mapped files, and each scrape reads all of them, so scrapes
+  are slower than in single-process mode.
+- `process_*` and `python_gc_*` collectors are **absent** in multiprocess mode. They would
+  describe only the worker that answered the scrape.
+- The label cardinality cap (`METRICS_MAX_LABEL_CARDINALITY`) stays per process. The
+  effective limit is N workers x the cap.
+- Stale files from a previous run resurrect old series. Delete the directory contents at
+  start (the snippet does). Changing histogram buckets also requires an empty directory.
+- Counters and histograms keep the contribution of workers that exited, so they stay
+  monotonic. Gauges must declare a `multiprocess_mode`: use `livesum` for in-progress
+  values, which drops a dead worker once `mark_process_dead` runs. This library does not
+  yet export a gauge of its own.
+
+## Startup warning
+
+If `WEB_CONCURRENCY` is greater than 1 and `PROMETHEUS_MULTIPROC_DIR` is unset, `ready()`
+logs one warning per process (logger `observe_kit.apps`). Set the variable, or filter that
+logger. The check only reads `WEB_CONCURRENCY`, so it can miss workers configured elsewhere.
+
+## Alternative: one process per server
+
+Running `WEB_CONCURRENCY=1` (use threads for concurrency, or scale with replicas and let
+Prometheus scrape each one) needs no multiprocess mode. The cost is less parallelism per
+instance and, for a CPU-bound app, more replicas.

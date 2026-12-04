@@ -13,6 +13,8 @@ DRF, and Wagtail — with PII-aware defaults.
 - **[PII Sanitization](pii.md)** — how headers, query params, and bodies are
   sanitized for spans, Sentry, the audit log, log records, and the logging request context,
   and the [known limitations](pii.md#known-limitations).
+- **[Multi-process servers](metrics-multiprocess.md)** — correct `/metrics` under
+  gunicorn with `PROMETHEUS_MULTIPROC_DIR`.
 - **[HyperDX + ClickHouse Quickstart](HYPERDX_QUICKSTART.md)** — get traces and
   logs flowing into HyperDX in about 5 minutes.
 
