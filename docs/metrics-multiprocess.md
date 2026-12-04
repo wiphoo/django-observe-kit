@@ -15,10 +15,17 @@ Multiprocess mode is **disabled by default**. It is on if and only if the
   `settings.py`. `prometheus_client` chooses its storage when it is first imported, so the
   variable must exist before the application imports it.
 - The directory must exist, be writable by every worker, and be empty when the server starts.
-- A missing or unwritable directory makes `/metrics` raise `ImproperlyConfigured` and
-  `manage.py check` report `observe_kit.E002`. It never returns an empty page.
-- Use a non-empty value. `prometheus_client` itself treats a variable that is set but empty
-  as "enabled", while this package treats it as disabled; do not export it empty.
+- If the variable was set after `prometheus_client` was imported (for example in
+  `settings.py`, or another library imported it first), storage is still in memory. `/metrics`
+  then raises `ImproperlyConfigured` instead of serving an empty page, and `manage.py check`
+  reports the error `observe_kit.E002`.
+- A missing or unwritable directory makes `/metrics` raise `ImproperlyConfigured`. `manage.py
+  check` reports it only as the warning `observe_kit.W002`, so a build stage or pod init step
+  that runs before the directory exists is not blocked.
+- Do not export the variable empty. `prometheus_client` treats a variable that is set but
+  empty as enabled and writes files, while this package treats it as disabled and serves the
+  per-worker registry, which brings the wrong data back silently. `manage.py check` reports
+  this as the error `observe_kit.E003` because it guarantees wrong data.
 - `METRICS_AUTH` applies exactly as before.
 
 ## gunicorn
@@ -28,7 +35,9 @@ export PROMETHEUS_MULTIPROC_DIR=/tmp/prometheus_multiproc
 gunicorn -c gunicorn.conf.py myproject.wsgi
 ```
 
-`gunicorn.conf.py`:
+`gunicorn.conf.py` (gunicorn runs `on_starting` in the master before any worker starts; the
+Kubernetes `emptyDir` below already gives a clean start, so the cleanup is only needed on
+hosts where the directory persists across restarts):
 
 ```python
 import glob

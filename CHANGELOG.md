@@ -10,7 +10,7 @@ All notable changes to this project will be documented in this file.
 
 ### Added
 
-- `observe_kit.E002` system check for a `PROMETHEUS_MULTIPROC_DIR` that is not a writable directory, a startup warning when `WEB_CONCURRENCY` is above 1 and it is unset, and [`docs/metrics-multiprocess.md`](docs/metrics-multiprocess.md) with a gunicorn setup.
+- System checks for `PROMETHEUS_MULTIPROC_DIR`: `observe_kit.E002` (set after `prometheus_client` was imported, so storage is in memory), `observe_kit.E003` (set but empty) and the warning `observe_kit.W002` (not a writable directory); `/metrics` raises `ImproperlyConfigured` in the first and third case instead of an empty page, a startup warning when `WEB_CONCURRENCY` is above 1 and it is unset, and [`docs/metrics-multiprocess.md`](docs/metrics-multiprocess.md) with a gunicorn setup.
 
 ### Fixed
 
