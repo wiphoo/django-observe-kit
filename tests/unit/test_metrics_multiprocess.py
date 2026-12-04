@@ -175,3 +175,41 @@ def test_check_silent_when_env_unset(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.delenv("PROMETHEUS_MULTIPROC_DIR", raising=False)
     monkeypatch.delenv("prometheus_multiproc_dir", raising=False)
     assert check_multiprocess_dir(None) == []
+
+
+def test_livesum_gauge_sums_live_workers_and_drops_dead_worker(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from prometheus_client import multiprocess
+
+    monkeypatch.setenv("PROMETHEUS_MULTIPROC_DIR", str(tmp_path))
+    a, b = _Worker(tmp_path), _Worker(tmp_path)
+    try:
+        a.gauge()
+        b.gauge()
+        assert _sample(_scrape(), "mp_test_in_progress") == 2.0
+        a.close()
+        multiprocess.mark_process_dead(a.proc.pid)
+        assert _sample(_scrape(), "mp_test_in_progress") == 1.0
+    finally:
+        a.close()
+        b.close()
+
+
+def test_counters_survive_mark_process_dead(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from prometheus_client import multiprocess
+
+    monkeypatch.setenv("PROMETHEUS_MULTIPROC_DIR", str(tmp_path))
+    a, b = _Worker(tmp_path), _Worker(tmp_path)
+    try:
+        a.inc()
+        a.inc()
+        a.close()
+        multiprocess.mark_process_dead(a.proc.pid)
+        b.inc()
+        assert _sample(_scrape(), "http_requests_total", route="mp-test") == 3.0
+    finally:
+        a.close()
+        b.close()
