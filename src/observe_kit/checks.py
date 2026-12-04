@@ -55,6 +55,18 @@ def check_metrics_buckets(app_configs: Any, **kwargs: Any) -> List[CheckMessage]
 
 
 @register()  # type: ignore[untyped-decorator]
+def check_route_classification(app_configs: Any, **kwargs: Any) -> List[CheckMessage]:
+    """Report an invalid ``CLASSIFY_UNRESOLVED_ROUTES`` setting."""
+    from observe_kit.route_labels import RouteClassificationError, get_classify_unresolved_routes
+
+    try:
+        get_classify_unresolved_routes()
+    except RouteClassificationError as exc:
+        return [Error(str(exc), hint="Use true or false.", id="observe_kit.E005")]
+    return []
+
+
+@register()  # type: ignore[untyped-decorator]
 def check_multiprocess_dir(app_configs: Any, **kwargs: Any) -> List[CheckMessage]:
     """Validate the ``PROMETHEUS_MULTIPROC_DIR`` setup.
 
