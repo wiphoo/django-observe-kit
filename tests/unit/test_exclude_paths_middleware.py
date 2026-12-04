@@ -1,0 +1,168 @@
+"""EXCLUDE_PATHS behaviour of the logging, tracing and metrics middleware, alone and chained."""
+
+from typing import Any, Callable, Iterator, Tuple
+from unittest.mock import Mock, patch
+
+import pytest
+from django.core.exceptions import ImproperlyConfigured
+from django.http import HttpRequest, HttpResponse
+from django.test import RequestFactory, override_settings
+
+from observe_kit.context import reset_request_context
+from observe_kit.context_middleware import RequestContextMiddleware
+from observe_kit.logging.middleware import RequestLoggingMiddleware
+from observe_kit.metrics.middleware import PrometheusRequestMiddleware
+from observe_kit.otel.middleware import TraceContextMiddleware
+
+rf = RequestFactory()
+
+
+@pytest.fixture(autouse=True)
+def _reset_context() -> Iterator[None]:
+    reset_request_context()
+    yield
+    reset_request_context()
+
+
+def _view(request: HttpRequest) -> HttpResponse:
+    return HttpResponse(status=200)
+
+
+def _run(path: str, **cfg: Any) -> Tuple[HttpRequest, Mock, Mock]:
+    """Run the canonical chain for ``path``; return request, log mock, metrics mock."""
+    with override_settings(OBSERVE_KIT=cfg):
+        chain: Callable[[HttpRequest], HttpResponse] = _view
+        for mw in (
+            RequestContextMiddleware,
+            PrometheusRequestMiddleware,
+            RequestLoggingMiddleware,
+            TraceContextMiddleware,
+        ):
+            chain = mw(chain)
+        request = rf.get(path)
+        with (
+            patch("observe_kit.logging.middleware.logger") as log,
+            patch("observe_kit.metrics.middleware.observe_request") as metrics,
+        ):
+            response = chain(request)
+        request.response = response  # type: ignore[attr-defined]
+    return request, log, metrics
+
+
+def _logged(log: Mock) -> bool:
+    return any(c.args and c.args[0] == "request_complete" for c in log.info.call_args_list)
+
+
+def _traced(request: HttpRequest) -> bool:
+    return hasattr(request, "_observe_kit_span")
+
+
+# --- per-middleware -------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("path", ["/healthz", "/metrics", "/api/items/"])
+def test_default_emits_all_three_signals(path: str) -> None:
+    request, log, metrics = _run(path)
+    assert _logged(log) and _traced(request) and metrics.call_count == 1
+
+
+def test_shared_list_silences_all_three_for_matching_path_only() -> None:
+    request, log, metrics = _run("/healthz", EXCLUDE_PATHS=["/healthz"])
+    assert not _logged(log) and not _traced(request) and metrics.call_count == 0
+    request, log, metrics = _run("/api/", EXCLUDE_PATHS=["/healthz"])
+    assert _logged(log) and _traced(request) and metrics.call_count == 1
+
+
+def test_traced_exclusion_has_no_span_header_or_trace_ids() -> None:
+    request, _, _ = _run("/health/live", EXCLUDE_PATHS=["re:/health(/.*)?"])
+    assert not hasattr(request, "_observe_kit_trace_id")
+    assert "X-Trace-Id" not in request.response  # type: ignore[attr-defined]
+
+
+def test_excluded_path_ignores_inbound_traceparent() -> None:
+    with override_settings(
+        OBSERVE_KIT={"EXCLUDE_PATHS": ["/healthz"], "TRUST_INCOMING_TRACE_CONTEXT": True}
+    ):
+        mw = TraceContextMiddleware(Mock())
+        request = rf.get(
+            "/healthz", HTTP_TRACEPARENT="00-1234567890abcdef1234567890abcdef-1234567890abcdef-01"
+        )
+        mw.process_request(request)
+        response = mw.process_response(request, HttpResponse())
+    assert not _traced(request) and "X-Trace-Id" not in response
+
+
+def test_excluded_path_exception_does_not_leak_span() -> None:
+    with override_settings(OBSERVE_KIT={"EXCLUDE_PATHS": ["/healthz"]}):
+        mw = TraceContextMiddleware(Mock())
+        request = rf.get("/healthz")
+        mw.process_request(request)
+        mw.process_exception(request, ValueError("boom"))
+    assert not _traced(request)
+
+
+@pytest.mark.parametrize(
+    "key, logged, traced, measured",
+    [
+        ("EXCLUDE_PATHS_LOGGING", False, True, True),
+        ("EXCLUDE_PATHS_TRACING", True, False, True),
+        ("EXCLUDE_PATHS_METRICS", True, True, False),
+    ],
+)
+def test_per_signal_list_excludes_only_that_signal(
+    key: str, logged: bool, traced: bool, measured: bool
+) -> None:
+    request, log, metrics = _run("/healthz", **{key: ["/healthz"]})
+    assert (_logged(log), _traced(request), metrics.call_count == 1) == (logged, traced, measured)
+
+
+def test_metrics_scrape_kept_while_logs_and_traces_dropped() -> None:
+    request, log, metrics = _run(
+        "/metrics", EXCLUDE_PATHS_LOGGING=["/metrics"], EXCLUDE_PATHS_TRACING=["/metrics"]
+    )
+    assert not _logged(log) and not _traced(request) and metrics.call_count == 1
+
+
+def test_metrics_endpoint_not_excluded_implicitly() -> None:
+    _, _, metrics = _run("/metrics", EXCLUDE_PATHS=["/healthz"])
+    assert metrics.call_count == 1
+
+
+def test_excluded_request_still_populates_request_context() -> None:
+    request, _, _ = _run("/healthz", EXCLUDE_PATHS=["/healthz"])
+    ctx = request._observe_kit_context  # type: ignore[attr-defined]
+    assert ctx.status == 200 and ctx.path == "/healthz"
+    assert hasattr(request, "_observe_kit_timer")
+
+
+@pytest.mark.parametrize(
+    "mw", [RequestLoggingMiddleware, TraceContextMiddleware, PrometheusRequestMiddleware]
+)
+def test_invalid_entry_raises_improperly_configured_on_init(mw: Any) -> None:
+    with override_settings(OBSERVE_KIT={"EXCLUDE_PATHS": ["healthz"]}):
+        with pytest.raises(ImproperlyConfigured, match="EXCLUDE_PATHS"):
+            mw(Mock())
+
+
+def test_excluded_path_adds_no_http_requests_total_series() -> None:
+    from prometheus_client import REGISTRY
+
+    from observe_kit.context import RequestContext, set_request_context
+
+    labels = {"route": "/excluded-probe/", "tenant": "t-excl"}
+
+    def count() -> Any:
+        return REGISTRY.get_sample_value(
+            "http_request_duration_seconds_count", {**labels, "method": "GET", "status": "200"}
+        )
+
+    with override_settings(OBSERVE_KIT={"EXCLUDE_PATHS": ["/excluded-probe/"]}):
+        mw = PrometheusRequestMiddleware(Mock())
+        ctx = RequestContext()
+        ctx.method, ctx.route, ctx.tenant_id, ctx.status = "GET", "/excluded-probe/", "t-excl", 200
+        set_request_context(ctx)
+        before = count()
+        mw.process_response(rf.get("/excluded-probe/"), HttpResponse())
+        assert count() == before
+        mw.process_response(rf.get("/other/"), HttpResponse())
+        assert count() == (before or 0) + 1

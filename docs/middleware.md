@@ -47,6 +47,8 @@ Django middleware semantics:
 
 ## What runs when
 
+`TraceContext`, `RequestLogging` and `PrometheusRequest` each skip their own work for paths listed in `EXCLUDE_PATHS` (or their per-signal list); `RequestContext` always runs. See [Excluding paths](configuration.md#excluding-paths).
+
 ### Request phase (top-to-bottom)
 
 ```

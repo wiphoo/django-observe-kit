@@ -84,6 +84,35 @@ Without `request.tenant.id` or a trusted `X-Tenant-ID`, the tenant ID is the fir
 
 > **Warning:** with `["*"]` the proxy hop count is unknown, so the nearest (rightmost) `X-Forwarded-For` entry is returned. This is only safe when the app is reachable exclusively through your proxy. List your proxies explicitly to resolve the real client IP across multiple hops.
 
+### Excluding paths
+
+Leave probe and scrape traffic out of request logs, traces and metrics. The default excludes nothing.
+
+| Key | Type | Default | Env var | Notes |
+|---|---|---|---|---|
+| `EXCLUDE_PATHS` | `list[str]` | `[]` | `OBSERVE_KIT_EXCLUDE_PATHS` (comma-separated) | Paths left out of all three signals. |
+| `EXCLUDE_PATHS_LOGGING` | `list[str]` | `[]` | `OBSERVE_KIT_EXCLUDE_PATHS_LOGGING` | Added to `EXCLUDE_PATHS` for the `request_complete` log only. |
+| `EXCLUDE_PATHS_TRACING` | `list[str]` | `[]` | `OBSERVE_KIT_EXCLUDE_PATHS_TRACING` | Added to `EXCLUDE_PATHS` for tracing only. |
+| `EXCLUDE_PATHS_METRICS` | `list[str]` | `[]` | `OBSERVE_KIT_EXCLUDE_PATHS_METRICS` | Added to `EXCLUDE_PATHS` for Prometheus request metrics only. |
+
+```python
+OBSERVE_KIT = {
+    "EXCLUDE_PATHS": ["/healthz", "/readyz", "re:/api/v[0-9]+/ping"],
+    # hide scrapes from logs and traces, but keep their duration in metrics:
+    "EXCLUDE_PATHS_LOGGING": ["/metrics"],
+    "EXCLUDE_PATHS_TRACING": ["/metrics"],
+}
+```
+
+- An entry is an exact match on `request.path` and must start with `/`. An entry starting with `re:` is a regex matched with `re.fullmatch` (the whole path, so `re:/health` does not hide `/health/x`). Anchor patterns tightly: a broad regex hides real traffic. There are no globs and no trailing-slash normalisation: list `/healthz` and `/healthz/` if both are served.
+- `request.path` is matched, without the query string but including any `SCRIPT_NAME` prefix.
+- `/metrics` is never excluded implicitly; list it if you want it out of a signal.
+- Env vars are comma-separated, so a regex containing a comma (`{1,3}`) must go in the `OBSERVE_KIT` dict.
+- **Tracing:** an excluded request gets no span, no `X-Trace-Id` response header and no `trace_id`/`span_id` on the request context, and an incoming `traceparent` is ignored.
+- Request context, timing and DB tracking still run for excluded requests; only the log line, span and metrics are skipped.
+- Sentry error capture and transactions, and `audit()`, are not affected by these settings.
+- An invalid entry (not a string, not starting with `/` or `re:`, bad regex) is reported by `manage.py check` as `observe_kit.E006`, and the logging, tracing and metrics middleware raise `ImproperlyConfigured` when loaded. Other components are not affected.
+
 ### Metrics endpoint access control
 
 | Key | Type | Default | Env var | Notes |

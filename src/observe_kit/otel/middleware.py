@@ -13,6 +13,7 @@ from opentelemetry.trace import SpanContext, SpanKind, Status, StatusCode, Trace
 
 from ..conf import PII_SINK_OTEL, QUERY_REDACTED, QUERY_SECRET_KEYS, cgi_header_name
 from ..context import get_request_context, reset_request_context, set_request_context
+from ..paths import matcher_for_signal
 from ..pii_rules import PiiLevel, effective_sets, get_pii_config, sanitize_mapping
 from ..settings import get_observe_kit_settings
 from .config import SpanNamer, enrich_span
@@ -102,6 +103,7 @@ class TraceContextMiddleware(MiddlewareMixin):
     def __init__(self, get_response: Optional[Any] = None) -> None:
         super().__init__(get_response)
         self.namer = SpanNamer()
+        self._exclude = matcher_for_signal(get_observe_kit_settings(), "tracing")
 
     def _extract_trace_context_with_zero_parent(
         self, traceparent: str, fallback_context: Any
@@ -142,6 +144,8 @@ class TraceContextMiddleware(MiddlewareMixin):
             return fallback_context
 
     def process_request(self, request: "HttpRequest") -> None:
+        if self._exclude and self._exclude.matches(request.path):
+            return None
         span_context_manager: Optional[Any] = None
         span: Optional[Any] = None
         try:

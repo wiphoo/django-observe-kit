@@ -10,6 +10,7 @@ if TYPE_CHECKING:
     from django.http import HttpRequest, HttpResponse
 
 from ..context import get_request_context
+from ..paths import matcher_for_signal
 from ..settings import get_observe_kit_settings
 from .prometheus import get_in_progress_gauge, observe_request
 
@@ -26,6 +27,7 @@ class PrometheusRequestMiddleware(MiddlewareMixin):
         self._gauge = (
             get_in_progress_gauge() if get_observe_kit_settings().metrics_in_progress else None
         )
+        self._exclude = matcher_for_signal(get_observe_kit_settings(), "metrics")
 
     def __call__(self, request: "HttpRequest") -> Any:
         if iscoroutinefunction(self):  # Django 4.2 has no ``async_mode``
@@ -46,8 +48,8 @@ class PrometheusRequestMiddleware(MiddlewareMixin):
             self._release(request)
 
     def process_request(self, request: "HttpRequest") -> None:
-        if self._gauge is None:
-            return None
+        if self._gauge is None or (self._exclude and self._exclude.matches(request.path)):
+            return None  # excluded: no flag is set, so _release is a no-op too
         try:
             self._gauge.inc()
             setattr(request, _IN_PROGRESS_FLAG, True)
@@ -65,6 +67,8 @@ class PrometheusRequestMiddleware(MiddlewareMixin):
             logger.warning("Failed to release in-flight request", extra={"error": str(e)})
 
     def process_response(self, request: "HttpRequest", response: "HttpResponse") -> "HttpResponse":
+        if self._exclude and self._exclude.matches(request.path):
+            return response
         try:
             context = get_request_context()
             duration_ms = context.duration_ms or 0.0

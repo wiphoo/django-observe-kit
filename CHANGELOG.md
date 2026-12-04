@@ -4,6 +4,10 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+### Added
+
+- **`EXCLUDE_PATHS` leaves probe and scrape traffic out of logs, traces and metrics (#298).** A shared `EXCLUDE_PATHS` list plus additive `EXCLUDE_PATHS_LOGGING`, `EXCLUDE_PATHS_TRACING` and `EXCLUDE_PATHS_METRICS` lists (env: `OBSERVE_KIT_EXCLUDE_PATHS*`, comma-separated). Entries are exact `request.path` matches starting with `/`, or `re:` regexes matched with `fullmatch`. Excluded requests get no `request_complete` log, no span (and no `X-Trace-Id`) and no request metrics; request context, timing and DB tracking are unchanged. The default excludes nothing. Invalid entries are reported by `manage.py check` as `observe_kit.E006` and raise `ImproperlyConfigured` when the middleware loads. See [Excluding paths](https://github.com/wiphoo/django-observe-kit/blob/main/docs/configuration.md#excluding-paths).
+
 ### Changed
 
 - **Unresolved requests are labelled `static`, `unmatched` or `unknown` instead of always `unknown` (#295).** A request under `STATIC_URL` is `static`, any other 404 is `unmatched`, and other requests without a route (redirects, 400) stay `unknown`. The label is the same in the metrics `route` label, the `request_complete` log (`route` was empty) and the span `http.route`; the span is renamed to just the HTTP method (`GET`, per OTel semantic conventions; both were the raw request path for unresolved requests). A 404 under `STATIC_URL` is `static`, and an empty value of the setting counts as unset (default on). It is one of three constants, never derived from the path. **Upgrade note, behaviour change on by default (release as a minor version):** dashboards and alerts that filter `route="unknown"` now also need `static` and `unmatched`. Set `OBSERVE_KIT["CLASSIFY_UNRESOLVED_ROUTES"] = False` (or `OBSERVE_KIT_CLASSIFY_UNRESOLVED_ROUTES=false`) to restore the old output. An invalid value is reported by `manage.py check` as `observe_kit.E005` and treated as `True`.

@@ -67,6 +67,33 @@ def check_route_classification(app_configs: Any, **kwargs: Any) -> List[CheckMes
 
 
 @register()  # type: ignore[untyped-decorator]
+def check_exclude_paths(app_configs: Any, **kwargs: Any) -> List[CheckMessage]:
+    """Report invalid ``EXCLUDE_PATHS*`` entries (``observe_kit.E006``)."""
+    from observe_kit.paths import validate_entries
+    from observe_kit.settings import get_observe_kit_settings
+
+    try:
+        cfg = get_observe_kit_settings()
+    except ImproperlyConfigured:
+        return []  # reported by observe_kit.E001
+    settings = {
+        "EXCLUDE_PATHS": cfg.exclude_paths,
+        "EXCLUDE_PATHS_LOGGING": cfg.exclude_paths_logging,
+        "EXCLUDE_PATHS_TRACING": cfg.exclude_paths_tracing,
+        "EXCLUDE_PATHS_METRICS": cfg.exclude_paths_metrics,
+    }
+    return [
+        Error(
+            error,
+            hint="Use '/exact/path' entries or 're:<regex>' (matched with fullmatch).",
+            id="observe_kit.E006",
+        )
+        for name, entries in settings.items()
+        for error in validate_entries(entries, setting=name)
+    ]
+
+
+@register()  # type: ignore[untyped-decorator]
 def check_multiprocess_dir(app_configs: Any, **kwargs: Any) -> List[CheckMessage]:
     """Validate the ``PROMETHEUS_MULTIPROC_DIR`` setup.
 
