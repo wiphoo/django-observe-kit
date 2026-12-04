@@ -18,14 +18,71 @@ Sentry is only initialised when SENTRY_DSN is set.
 
 from __future__ import annotations
 
+import math
 import os
 from dataclasses import dataclass
-from typing import Dict, FrozenSet, List, Optional, cast
+from typing import Dict, FrozenSet, List, Optional, Tuple, cast
 
 from django.core.exceptions import ImproperlyConfigured
 
 METRICS_AUTH_MODES = ("none", "staff", "token")
 """Accepted ``METRICS_AUTH`` values (single source for resolver and system check)."""
+
+DEFAULT_DURATION_BUCKETS: Tuple[float, ...] = (
+    0.005,
+    0.01,
+    0.025,
+    0.05,
+    0.1,
+    0.25,
+    0.5,
+    1,
+    2.5,
+    5,
+    10,
+)
+DEFAULT_DB_TIME_BUCKETS: Tuple[float, ...] = (0.01, 0.05, 0.1, 0.25, 0.5, 1, 2, 5)
+DEFAULT_DB_QUERIES_BUCKETS: Tuple[float, ...] = (1, 5, 10, 25, 50, 100, 250)
+
+
+class MetricsBucketsError(ImproperlyConfigured):
+    """A ``METRICS_*_BUCKETS`` setting is not a valid, increasing list of positive numbers."""
+
+
+def parse_buckets(setting: str, raw: object) -> Tuple[float, ...]:
+    """Validate a bucket setting: a list/tuple of numbers or a comma-separated string.
+
+    Raises :class:`MetricsBucketsError` (naming ``setting``) instead of falling back to the
+    defaults: a silently ignored bucket typo would leave the wrong resolution unnoticed.
+    """
+
+    def fail(reason: str) -> MetricsBucketsError:
+        return MetricsBucketsError(
+            f"observe_kit: OBSERVE_KIT[{setting!r}]={raw!r} is invalid; {reason}."
+        )
+
+    items: List[object]
+    if isinstance(raw, str):
+        items = [piece.strip() for piece in raw.split(",")]
+    elif isinstance(raw, (list, tuple)):
+        items = list(raw)
+    else:
+        raise fail("expected a list of numbers or a comma-separated string")
+    values: List[float] = []
+    for item in items:
+        if isinstance(item, bool):
+            raise fail("booleans are not numbers")
+        try:
+            values.append(float(item))  # type: ignore[arg-type]
+        except (TypeError, ValueError):
+            raise fail(f"{item!r} is not a number") from None
+    if not values:
+        raise fail("at least one bucket is required")
+    if not all(math.isfinite(v) and v > 0 for v in values):
+        raise fail("every bucket must be finite and greater than 0 (+Inf is added automatically)")
+    if any(a >= b for a, b in zip(values, values[1:])):
+        raise fail("buckets must be strictly increasing")
+    return tuple(values)
 
 
 @dataclass
@@ -153,6 +210,15 @@ class ObserveKitSettings:
     anything else is treated as "no tenant". ``request.tenant`` and the host
     subdomain are unaffected.
     """
+
+    metrics_duration_buckets: Tuple[float, ...] = DEFAULT_DURATION_BUCKETS
+    """Upper bounds of ``http_request_duration_seconds``."""
+
+    metrics_db_time_buckets: Tuple[float, ...] = DEFAULT_DB_TIME_BUCKETS
+    """Upper bounds of ``db_time_per_request_seconds``."""
+
+    metrics_db_queries_buckets: Tuple[float, ...] = DEFAULT_DB_QUERIES_BUCKETS
+    """Upper bounds of ``db_queries_per_request``."""
 
     @property
     def effective_pii_levels(self) -> Dict[str, str]:
@@ -290,6 +356,10 @@ def get_observe_kit_settings() -> ObserveKitSettings:
     raw_metrics_token = _get("METRICS_TOKEN", "OBSERVE_KIT_METRICS_TOKEN", None)
     metrics_token = str(raw_metrics_token) if raw_metrics_token else None
 
+    def _buckets(name: str, default: Tuple[float, ...]) -> Tuple[float, ...]:
+        raw = _get(name, f"OBSERVE_KIT_{name}", default=None)
+        return default if raw is None else parse_buckets(name, raw)
+
     return ObserveKitSettings(
         configured=configured,
         service_name=_get("SERVICE_NAME", "OTEL_SERVICE_NAME") or None,  # type: ignore[arg-type]
@@ -315,6 +385,11 @@ def get_observe_kit_settings() -> ObserveKitSettings:
         validate_middleware_order=validate_middleware_order,
         metrics_max_label_cardinality=metrics_max_label_cardinality,
         tenant_header_trusted=tenant_header_trusted,
+        metrics_duration_buckets=_buckets("METRICS_DURATION_BUCKETS", DEFAULT_DURATION_BUCKETS),
+        metrics_db_time_buckets=_buckets("METRICS_DB_TIME_BUCKETS", DEFAULT_DB_TIME_BUCKETS),
+        metrics_db_queries_buckets=_buckets(
+            "METRICS_DB_QUERIES_BUCKETS", DEFAULT_DB_QUERIES_BUCKETS
+        ),
     )
 
 
