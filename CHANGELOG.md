@@ -18,6 +18,7 @@ All notable changes to this project will be documented in this file.
 
 ### Fixed
 
+- **`import observe_kit` no longer fails with `opentelemetry-sdk` 1.46.0.** That release deleted `LoggingHandler` and moved the logs SDK to `opentelemetry.sdk.logs`, so any fresh install raised `ImportError: cannot import name 'LoggingHandler' from 'opentelemetry.sdk._logs'`. The new layout is used when present, and SDK 1.38 to 1.45 keep working. With 1.46 the handler comes from `opentelemetry-instrumentation-logging`, now a dependency (`>=0.61b0`); `code.*` attributes and structured (non-string) log bodies are kept as before.
 - `/metrics` now serves summed, monotonic counters and histograms across worker processes when `PROMETHEUS_MULTIPROC_DIR` is set (#294). Before, it returned only the answering worker's data. Behaviour change: projects that already export the variable now get the multiprocess registry on `/metrics`; a missing directory raises `ImproperlyConfigured` instead of serving per-worker data. `process_*` and `python_gc_*` metrics are absent in that mode.
 
 ## [0.1.1] - 2026-11-29
