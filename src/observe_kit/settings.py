@@ -245,6 +245,23 @@ class ObserveKitSettings:
     subdomain are unaffected.
     """
 
+    metrics_in_progress: bool = True
+    """Track the ``http_requests_in_progress`` gauge in ``PrometheusRequestMiddleware``.
+    Default ``True``; one unlabelled series. Set ``False`` to emit no such series.
+    """
+    exclude_paths: Tuple[object, ...] = ()
+    """Raw ``EXCLUDE_PATHS`` entries, applied to logs, traces and metrics. Not validated here
+    (see :mod:`observe_kit.paths` and ``observe_kit.E006``) so a bad entry cannot stop startup."""
+
+    exclude_paths_logging: Tuple[object, ...] = ()
+    """Raw extra entries for request logs only (added to :attr:`exclude_paths`)."""
+
+    exclude_paths_tracing: Tuple[object, ...] = ()
+    """Raw extra entries for tracing only (added to :attr:`exclude_paths`)."""
+
+    exclude_paths_metrics: Tuple[object, ...] = ()
+    """Raw extra entries for Prometheus metrics only (added to :attr:`exclude_paths`)."""
+
     @property
     def effective_pii_levels(self) -> Dict[str, str]:
         """Per-sink PII levels, expanding the global level when pii_levels is None."""
@@ -262,6 +279,19 @@ def _as_frozenset_lower(raw: object) -> FrozenSet[str]:
     if isinstance(raw, (list, tuple, set, frozenset)):
         return frozenset(str(item).lower() for item in raw)
     return frozenset()
+
+
+def _as_raw_entries(raw: object) -> Tuple[object, ...]:
+    """Normalise a path-list setting to a tuple without validating the entries."""
+    if raw is None or raw == "":
+        return ()
+    if isinstance(raw, (list, tuple)):
+        return tuple(raw)
+    if isinstance(raw, (set, frozenset)):
+        return tuple(sorted(raw, key=repr))
+    if isinstance(raw, str):
+        return tuple(part.strip() for part in raw.split(",") if part.strip())
+    return (raw,)
 
 
 def get_observe_kit_settings() -> ObserveKitSettings:
@@ -364,6 +394,10 @@ def get_observe_kit_settings() -> ObserveKitSettings:
     )
     tenant_header_trusted = _as_strict_bool(raw_tenant_header, default=False)
 
+    metrics_in_progress = _as_strict_bool(
+        _get("METRICS_IN_PROGRESS", "OBSERVE_KIT_METRICS_IN_PROGRESS", default=True), default=True
+    )
+
     extra_drop_headers = _as_frozenset_lower(_get("EXTRA_DROP_HEADERS", default=None))
     extra_mask_fields = _as_frozenset_lower(_get("EXTRA_MASK_FIELDS", default=None))
     extra_hash_fields = _as_frozenset_lower(_get("EXTRA_HASH_FIELDS", default=None))
@@ -406,6 +440,17 @@ def get_observe_kit_settings() -> ObserveKitSettings:
         validate_middleware_order=validate_middleware_order,
         metrics_max_label_cardinality=metrics_max_label_cardinality,
         tenant_header_trusted=tenant_header_trusted,
+        metrics_in_progress=metrics_in_progress,
+        exclude_paths=_as_raw_entries(_get("EXCLUDE_PATHS", "OBSERVE_KIT_EXCLUDE_PATHS")),
+        exclude_paths_logging=_as_raw_entries(
+            _get("EXCLUDE_PATHS_LOGGING", "OBSERVE_KIT_EXCLUDE_PATHS_LOGGING")
+        ),
+        exclude_paths_tracing=_as_raw_entries(
+            _get("EXCLUDE_PATHS_TRACING", "OBSERVE_KIT_EXCLUDE_PATHS_TRACING")
+        ),
+        exclude_paths_metrics=_as_raw_entries(
+            _get("EXCLUDE_PATHS_METRICS", "OBSERVE_KIT_EXCLUDE_PATHS_METRICS")
+        ),
     )
 
 

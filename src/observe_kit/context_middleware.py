@@ -5,13 +5,22 @@ import ipaddress
 import logging
 from typing import Any, Optional
 
+from django.conf import settings as django_settings
+from django.core.exceptions import ImproperlyConfigured
 from django.utils.deprecation import MiddlewareMixin
 
 from .conf import PII_SINK_LOGS
 from .context import RequestContext, RequestTiming, get_request_context, set_request_context
 from .metrics.db import QueryRecorder, wrap_connections
+from .paths import matcher_for_signal
 from .pii_rules import PiiLevel, effective_sets, get_pii_config, sanitize_mapping
 from .proxies import _is_trusted_proxy, _parse_trusted_proxies
+from .route_labels import (
+    RouteClassificationError,
+    classify_unresolved_route,
+    get_classify_unresolved_routes,
+    static_path_prefix,
+)
 from .settings import get_observe_kit_settings
 from .tenant import resolve_tenant_id
 from .typing import DjangoRequest, DjangoResponse
@@ -47,6 +56,20 @@ class RequestContextMiddleware(MiddlewareMixin):
         self._hash_salt = cfg.pii_hash_salt
         self._trusted_proxies = cfg.trusted_proxies
         self._db_tracking = cfg.db_tracking
+        try:
+            self._classify_routes = get_classify_unresolved_routes()
+        except RouteClassificationError as exc:
+            logger.warning("%s; using the default (enabled)", exc)
+            self._classify_routes = True
+        # Classification only feeds logs, spans and metrics: skip it when all three exclude it.
+        try:
+            self._excluded_by_all = [
+                matcher_for_signal(cfg, s) for s in ("logging", "tracing", "metrics")
+            ]
+        except ImproperlyConfigured as exc:  # also observe_kit.E006; the other middleware raise
+            logger.warning("%s; route classification is not skipped for excluded paths", exc)
+            self._excluded_by_all = []
+        self._static_prefix = static_path_prefix(getattr(django_settings, "STATIC_URL", None))
         # Pre-compute merged PII sets once so process_request skips set unions per request.
         self._drop, self._mask, self._hsh = effective_sets(
             cfg.extra_drop_headers, cfg.extra_mask_fields, cfg.extra_hash_fields
@@ -149,10 +172,25 @@ class RequestContextMiddleware(MiddlewareMixin):
             finally:
                 setattr(request, "_observe_kit_remove_wrappers", None)
 
+    def _excluded_everywhere(self, request: DjangoRequest) -> bool:
+        return bool(self._excluded_by_all) and all(
+            m and m.matches(request.path) for m in self._excluded_by_all
+        )
+
     def process_response(self, request: DjangoRequest, response: DjangoResponse) -> DjangoResponse:
         try:
             context = get_request_context()
             context.status = getattr(response, "status_code", None)
+            if (
+                self._classify_routes
+                and context.route is None
+                and not self._excluded_everywhere(request)
+            ):
+                context.route = classify_unresolved_route(
+                    context.path, context.status, self._static_prefix
+                )
+                # Lets the span be renamed from the raw path to this bounded label.
+                request._observe_kit_route_classified = True
             context.duration_ms = (
                 request._observe_kit_timer.stop()
                 if hasattr(request, "_observe_kit_timer")

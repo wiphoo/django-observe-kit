@@ -422,7 +422,7 @@ class TestOtelSpanSampling:
             assert isinstance(provider_arg.sampler, ParentBased)
 
     def test_init_tracing_without_sample_rate_uses_always_on(self) -> None:
-        from opentelemetry.sdk.trace.sampling import ALWAYS_ON
+        from opentelemetry.sdk.trace.sampling import ALWAYS_ON, ParentBased
 
         from observe_kit.otel.config import init_tracing
 
@@ -433,7 +433,8 @@ class TestOtelSpanSampling:
         ):
             init_tracing("svc-no-sample", sample_rate=None)
             provider_arg = mock_set.call_args[0][0]
-            assert provider_arg.sampler is ALWAYS_ON
+            assert isinstance(provider_arg.sampler, ParentBased)
+            assert provider_arg.sampler._root is ALWAYS_ON
 
     def test_sample_rate_zero_uses_parent_based(self) -> None:
         from opentelemetry.sdk.trace.sampling import ParentBased
