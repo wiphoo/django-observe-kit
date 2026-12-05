@@ -305,6 +305,11 @@ class TraceContextMiddleware(MiddlewareMixin):
                 context = get_request_context()
                 if context.route:
                     span.set_attribute("http.route", scrub_span_value(context.route))
+                    if getattr(request, "_observe_kit_route_classified", False):
+                        # The span was named with the raw path before routing. Per OTel
+                        # semconv an unmatched request is named just "{METHOD}"; the
+                        # bounded label stays in http.route.
+                        span.update_name(scrub_span_text(str(request.method)))
 
                 status_code = getattr(response, "status_code", None)
 
