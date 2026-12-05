@@ -4,6 +4,7 @@ import contextlib
 import os
 from collections.abc import Callable, Iterator
 from typing import Any
+from unittest.mock import patch
 
 import pytest
 
@@ -96,3 +97,41 @@ def observe_kit_settings() -> Callable[[dict[str, Any]], contextlib.AbstractCont
                 setattr(django_settings, "OBSERVE_KIT", original)
 
     return _set
+
+
+@pytest.fixture(autouse=True)
+def _restore_pii_config() -> Iterator[None]:
+    """Restore the raw global PII config (possibly None) after each test.
+
+    ``configure_logging(pii_levels=...)`` installs it globally and would otherwise leak into
+    later tests in the same process (for example Sentry scrubbing resolving to ``NONE``).
+    """
+    import observe_kit.pii_rules as pii_rules
+
+    before = pii_rules._global_pii_config
+    yield
+    pii_rules._global_pii_config = before
+
+
+@pytest.fixture
+def recording_tracer() -> Iterator[tuple[Any, Any]]:
+    """Give the OTel middleware its own recording tracer; never sets the global provider."""
+    from opentelemetry.sdk.trace import TracerProvider
+    from opentelemetry.sdk.trace.export import SimpleSpanProcessor
+    from opentelemetry.sdk.trace.export.in_memory_span_exporter import InMemorySpanExporter
+
+    exporter = InMemorySpanExporter()
+    provider = TracerProvider()
+    provider.add_span_processor(SimpleSpanProcessor(exporter))
+    with patch("observe_kit.otel.middleware.trace.get_tracer", provider.get_tracer):
+        yield provider, exporter
+
+
+@pytest.fixture(autouse=True)
+def _reset_request_context() -> Iterator[None]:
+    """Give every test a blank request context; several tests set a route and never reset it."""
+    from observe_kit.context import reset_request_context
+
+    reset_request_context()
+    yield
+    reset_request_context()
