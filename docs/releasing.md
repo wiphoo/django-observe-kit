@@ -42,7 +42,7 @@ A pending publisher does not reserve the name; the first upload claims it. If ei
 ## Prepare
 
 - [ ] Through a pull request: set `version` in `pyproject.toml`, run `uv lock`, and move the `[Unreleased]` entries in `CHANGELOG.md` under `## [X.Y.Z] - YYYY-MM-DD` with the actual release date.
-- [ ] Refresh the example lockfiles with a current uv. Older uv (0.8.x, 0.9.x) rewrites `revision = 5` to `3`. Run `for d in examples/*/; do (cd "$d" && uvx --from uv uv lock) || exit 1; done`, check that no `revision` line changed (`git diff examples | grep '^[-+]revision'` prints nothing), then `for d in examples/*/; do (cd "$d" && uvx --from uv uv lock --check) || exit 1; done`. Dependabot does not do this because the library is an editable path source.
+- [ ] Refresh the example lockfiles with a current uv. Older uv (0.8.x, 0.9.x) rewrites `revision = 5` to `3`. Run `bash -c 'set -e; for d in examples/*/; do (cd "$d" && uvx --from uv uv lock); done'`, check that no `revision` line changed (`git diff examples | grep '^[-+]revision'` prints nothing), then run `bash -c 'set -e; for d in examples/*/; do (cd "$d" && uvx --from uv uv lock --check); done'`. A new uv can change more than the `revision` line (uv 0.8.8 also added `opentelemetry-instrumentation` and `wrapt`), so read `git diff --stat examples` and review any change you did not expect. Dependabot does not do this because the library is an editable path source.
 - [ ] In the same pull request, update the supported-versions table in [`SECURITY.md`](../SECURITY.md): when the minor version changes, mark the new `X.Y.x` as supported and the older ones as not supported.
 - [ ] CI is green on the merged `main` commit.
 - [ ] Optional dry run: run "Publish to PyPI" manually on `main`.

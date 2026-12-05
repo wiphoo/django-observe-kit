@@ -3214,8 +3214,8 @@ def init_sentry(
         before_send: Optional ``(event, hint)`` hook for error events. It does not
             replace PII scrubbing: it runs before Observe Kit's event scrubbing,
             and whatever it returns is then scrubbed, so data it adds is covered
-            (unless the Sentry PII level is ``NONE``, which turns off all of
-            Observe Kit's Sentry scrubbing, including this).
+            (unless the Sentry PII level is ``NONE``, which turns off Observe Kit's
+            scrubbing of error events, including this).
             The event it gets is not raw: the SDK's ``EventScrubber`` has already
             run, and data built from log records is already cleaned (see below);
             Observe Kit has not scrubbed the rest yet. In the returned event, besides
