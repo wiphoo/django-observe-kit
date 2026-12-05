@@ -31,14 +31,18 @@ _HANG_TIMEOUT = 90
 _APP = """
 import logging, sys, time
 from opentelemetry import context, trace
-from opentelemetry._logs import get_logger_provider
-from opentelemetry.sdk._logs.export import BatchLogRecordProcessor
+try:  # opentelemetry-sdk >= 1.46
+    from opentelemetry.logs import get_logger_provider
+    from opentelemetry.sdk.logs.export import BatchLogRecordProcessor
+except ImportError:
+    from opentelemetry._logs import get_logger_provider
+    from opentelemetry.sdk._logs.export import BatchLogRecordProcessor
 
 http_endpoint, grpc_endpoint, mode = sys.argv[1:]
 logging.basicConfig(level="DEBUG")
 if mode == "no-private-key":
     # The SDK modules above already hold their own reference to the key.
-    import opentelemetry.sdk._logs, opentelemetry.sdk.trace.export
+    import opentelemetry.instrumentation.logging.handler, opentelemetry.sdk.trace.export
     del context._SUPPRESS_INSTRUMENTATION_KEY
 
 from observe_kit import init_tracing

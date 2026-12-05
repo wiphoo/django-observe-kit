@@ -9,12 +9,9 @@ from typing import Any, Dict, Optional
 from urllib.parse import urlparse, urlunparse
 
 from opentelemetry import trace
-from opentelemetry._logs import get_logger_provider, set_logger_provider
 from opentelemetry.context import get_value
 from opentelemetry.exporter.otlp.proto.http._log_exporter import OTLPLogExporter
 from opentelemetry.exporter.otlp.proto.http.trace_exporter import OTLPSpanExporter
-from opentelemetry.sdk._logs import LoggerProvider, LoggingHandler
-from opentelemetry.sdk._logs.export import BatchLogRecordProcessor
 from opentelemetry.sdk.resources import Resource
 from opentelemetry.sdk.trace import TracerProvider
 from opentelemetry.sdk.trace.export import BatchSpanProcessor
@@ -30,6 +27,29 @@ from ..log_sanitize import (
     sanitizing,
 )
 from .sanitize import scrub_span_value
+
+# SDK 1.46.0 stabilised the logs SDK as ``opentelemetry.sdk.logs``, deprecated
+# ``opentelemetry.sdk._logs`` and deleted ``LoggingHandler`` (use the one in
+# ``opentelemetry-instrumentation-logging``). SDK 1.38 to 1.45 only has the old
+# layout, with the handler in the SDK. Try the new one first.
+_BODY_TYPES = (type(None), bool, bytes, int, float, str, Sequence, Mapping)
+_LOG_HANDLER_KWARGS: Dict[str, Any]
+try:
+    from opentelemetry.instrumentation.logging.handler import LoggingHandler
+    from opentelemetry.logs import get_logger_provider, set_logger_provider
+    from opentelemetry.sdk.logs import LoggerProvider
+    from opentelemetry.sdk.logs.export import BatchLogRecordProcessor
+
+    # The SDK's old handler always added ``code.*`` attributes; this one makes it opt-in.
+    _LOG_HANDLER_KWARGS = {"log_code_attributes": True}
+except ImportError:  # opentelemetry-sdk < 1.46
+    from opentelemetry._logs import get_logger_provider, set_logger_provider
+
+    # ``unused-ignore``: which of these mypy flags depends on the installed SDK.
+    from opentelemetry.sdk._logs import LoggerProvider, LoggingHandler  # type: ignore[assignment,attr-defined,no-redef,unused-ignore]
+    from opentelemetry.sdk._logs.export import BatchLogRecordProcessor  # type: ignore[no-redef,unused-ignore]
+
+    _LOG_HANDLER_KWARGS = {}
 
 logger = logging.getLogger(__name__)
 _TRACING_INITIALIZED = False
@@ -153,18 +173,29 @@ class _SafeOTelLogHandler(LoggingHandler):
             if not _is_otel_log_attribute_value(value):
                 setattr(record, key, repr(value))
         # Make the body here what the SDK would make it, to replace surrogates in it.
-        scalar_or_container = (type(None), bool, bytes, int, float, str, Sequence, Mapping)
-        if record.args or not isinstance(record.msg, scalar_or_container):
+        if record.args or not isinstance(record.msg, _BODY_TYPES):
             record.msg, record.args = record.getMessage(), None
         record.msg = replace_surrogates(record.msg)
         record.name = replace_surrogates(record.name)
         record.levelname = replace_surrogates(record.levelname)
         super().emit(record)
 
-    @staticmethod
-    def _get_attributes(record: logging.LogRecord) -> Any:
+    def _translate(self, record: logging.LogRecord) -> Any:
+        translated = super()._translate(record)
+        # The handler of SDK >= 1.46 turns a non-string ``msg`` into a string; the SDK's
+        # kept structured bodies (dict, list, numbers), so do the same.
+        if not self.formatter and not record.args and not isinstance(record.msg, str):
+            if isinstance(record.msg, _BODY_TYPES):
+                translated.body = record.msg
+        return translated
+
+    def _get_attributes(self, record: logging.LogRecord) -> Any:
         # Private SDK hook: the only place that also sees what it takes from ``exc_info``.
-        return replace_surrogates(LoggingHandler._get_attributes(record))
+        # It returns ``attributes`` (SDK < 1.46) or ``(attributes, event_name)``.
+        result = super()._get_attributes(record)
+        if isinstance(result, tuple):
+            return (replace_surrogates(result[0]), *result[1:])
+        return replace_surrogates(result)
 
     def flush(self) -> None:
         """Do nothing; export is left to the LoggerProvider.
@@ -317,7 +348,9 @@ def _ensure_otel_logging_handler(log_provider: LoggerProvider) -> None:
     if has_handler:
         return
 
-    handler = _SafeOTelLogHandler(level=logging.NOTSET, logger_provider=log_provider)
+    handler = _SafeOTelLogHandler(
+        level=logging.NOTSET, logger_provider=log_provider, **_LOG_HANDLER_KWARGS
+    )
     setattr(handler, _OTEL_LOG_HANDLER_ATTR, True)
     root_logger.addHandler(handler)
 
@@ -341,7 +374,8 @@ def init_tracing(
         endpoint: Optional OTLP HTTP endpoint URL (http/https). Base collector
                   URLs are normalized to ``/v1/traces`` and ``/v1/logs``.
         sample_rate: Optional trace sampling ratio (0.0–1.0). None means 100%
-                     sampling (ALWAYS_ON). Uses ParentBased(TraceIdRatioBased)
+                     sampling (ParentBased(ALWAYS_ON)). Otherwise uses
+                     ParentBased(TraceIdRatioBased)
                      so downstream services honour the sampling decision.
 
     Raises:
@@ -367,7 +401,7 @@ def init_tracing(
     sampler = (
         ParentBased(TraceIdRatioBased(sample_rate))
         if sample_rate is not None and 0.0 <= sample_rate <= 1.0
-        else ALWAYS_ON
+        else ParentBased(ALWAYS_ON)
     )
     provider = TracerProvider(resource=resource, sampler=sampler)
     traces_endpoint = _normalize_otlp_http_endpoint(endpoint, "traces")

@@ -33,6 +33,7 @@ _OBSERVE_KIT_SETTINGS_DEFAULTS: dict[str, Any] = {
     "trusted_trace_sources": [],
     "validate_middleware_order": True,
     "metrics_max_label_cardinality": 1000,
+    "metrics_in_progress": True,
 }
 
 

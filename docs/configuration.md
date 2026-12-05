@@ -36,7 +36,7 @@ When `INSTALLED_APPS` includes `observe_kit`, `ObserveKitConfig.ready()` auto-ca
 |---|---|---|---|---|
 | `SERVICE_NAME` | `str \| None` | `None` | `OTEL_SERVICE_NAME` | Required to enable OTEL tracing. Used as the `service.name` resource attribute. |
 | `OTEL_ENDPOINT` | `str \| None` | `None` (SDK default `http://localhost:4318`) | `OTEL_EXPORTER_OTLP_ENDPOINT` | Base OTLP HTTP endpoint. `/v1/traces` and `/v1/logs` are appended automatically. |
-| `OTEL_SAMPLE_RATE` | `float \| None` (0.0–1.0) | `None` (≡ 100% sampling, `ALWAYS_ON`) | — | Trace sampling ratio. Values outside `[0,1]` are clamped. Invalid input falls back to `None`. |
+| `OTEL_SAMPLE_RATE` | `float \| None` (0.0–1.0) | `None` (≡ 100% sampling, `ParentBased(ALWAYS_ON)`) | — | Trace sampling ratio. Values outside `[0,1]` are clamped. Invalid input falls back to `None`. |
 
 ### Logging
 
@@ -76,12 +76,45 @@ See [`docs/pii.md`](pii.md) for the level/sink action matrix.
 | `DB_TRACKING` | `bool` | `True` | — | Enable per-request DB query counting and timing. Disable to remove the connection-wrapping overhead. |
 | `TRUSTED_PROXIES` | `list[str]` | `[]` | — | Proxy IPs or CIDR ranges (e.g. `"10.0.0.0/8"`, `"2001:db8::/32"`) trusted for `X-Forwarded-For`. `X-Forwarded-For` is read from the right, skipping trusted proxies, and the first untrusted address is the client. Invalid entries are ignored with a warning. An unparsable `X-Forwarded-For` hop (e.g. `ip:port`) leaves the client IP unresolved. The same matcher gates `TENANT_HEADER_TRUSTED`. Use `["*"]` to trust any peer. When empty, `REMOTE_ADDR` is used directly. |
 | `TENANT_HEADER_TRUSTED` | `bool` | `False` | `OBSERVE_KIT_TENANT_HEADER_TRUSTED` | Honour the `X-Tenant-ID` header as the tenant source. Off by default because the header is client-controlled. When on, it is used only if `REMOTE_ADDR` is in `TRUSTED_PROXIES` (so your proxy must set/overwrite it) and the value matches `[A-Za-z0-9._:-]{1,128}`; otherwise it is ignored. `request.tenant` and subdomain resolution are unaffected. |
+| `CLASSIFY_UNRESOLVED_ROUTES` | `bool` | `True` | `OBSERVE_KIT_CLASSIFY_UNRESOLVED_ROUTES` | Label requests that matched no URL pattern with a fixed `route` instead of `unknown`: `static` (path under the path part of `STATIC_URL`, percent-decoded; a host-only CDN `STATIC_URL` disables it; a 404 under `STATIC_URL` is also `static`, so missing assets do not reach `unmatched`), `unmatched` (status 404), else `unknown` (redirects, 400). `MEDIA_URL` is not classified. The same value is used by the metrics `route` label, the `request_complete` log `route` and the span `http.route`. The span is renamed to just the HTTP method (`GET`, per OTel semantic conventions for requests with no matched route); both were the raw request path for unresolved requests. It is never derived from the path, so it adds no series. Set `False` to keep `unknown` (log `route` empty, span `http.route` and name the raw path). An empty or whitespace-only value (for example an unset templated `OBSERVE_KIT_CLASSIFY_UNRESOLVED_ROUTES=`) counts as unset and keeps the default `True`. An invalid value is reported by `manage.py check` as `observe_kit.E005` and treated as `True`. |
 | `TRUST_INCOMING_TRACE_CONTEXT` | `bool` | `False` | `OBSERVE_KIT_TRUST_INCOMING_TRACE_CONTEXT` | Honour incoming W3C `traceparent` / `tracestate` headers. When off, they are ignored whatever `TRUSTED_TRACE_SOURCES` says. Turn it on only if callers can be trusted. As a string, `true`, `1`, `yes`, `y`, `on` and `t` are true; anything unrecognised is false. |
 | `TRUSTED_TRACE_SOURCES` | `list[str]` | `[]` | `OBSERVE_KIT_TRUSTED_TRACE_SOURCES` (comma-separated) | Only **narrows** `TRUST_INCOMING_TRACE_CONTEXT`: when not empty, headers are honoured only if the client IP (resolved with `TRUSTED_PROXIES`) matches one of these IPs or CIDR ranges. Empty means every source. Malformed entries are ignored. |
 
 Without `request.tenant.id` or a trusted `X-Tenant-ID`, the tenant ID is the first label of the host name, if the host has three or more dot-separated labels, that label is not `www` or `localhost`, and the host is not an IP address. Its case is kept. The label must match `[A-Za-z0-9._:-]{1,128}`, otherwise the host gives no tenant (it is not truncated). `request.tenant.id` is not checked (`AuditLog.tenant_id` is declared with a maximum of 128). The client controls the host within `ALLOWED_HOSTS`, so do not use this tenant ID for authorization.
 
 > **Warning:** with `["*"]` the proxy hop count is unknown, so the nearest (rightmost) `X-Forwarded-For` entry is returned. This is only safe when the app is reachable exclusively through your proxy. List your proxies explicitly to resolve the real client IP across multiple hops.
+
+### Excluding paths
+
+Leave probe and scrape traffic out of request logs, traces and metrics. The default excludes nothing.
+
+| Key | Type | Default | Env var | Notes |
+|---|---|---|---|---|
+| `EXCLUDE_PATHS` | `list[str]` | `[]` | `OBSERVE_KIT_EXCLUDE_PATHS` (comma-separated) | Paths left out of all three signals. |
+| `EXCLUDE_PATHS_LOGGING` | `list[str]` | `[]` | `OBSERVE_KIT_EXCLUDE_PATHS_LOGGING` | Added to `EXCLUDE_PATHS` for the `request_complete` log only. |
+| `EXCLUDE_PATHS_TRACING` | `list[str]` | `[]` | `OBSERVE_KIT_EXCLUDE_PATHS_TRACING` | Added to `EXCLUDE_PATHS` for tracing only. |
+| `EXCLUDE_PATHS_METRICS` | `list[str]` | `[]` | `OBSERVE_KIT_EXCLUDE_PATHS_METRICS` | Added to `EXCLUDE_PATHS` for Prometheus request metrics only. |
+
+```python
+OBSERVE_KIT = {
+    "EXCLUDE_PATHS": ["/healthz", "/readyz", "re:/api/v[0-9]+/ping"],
+    # hide scrapes from logs and traces, but keep their duration in metrics:
+    "EXCLUDE_PATHS_LOGGING": ["/metrics"],
+    "EXCLUDE_PATHS_TRACING": ["/metrics"],
+}
+```
+
+- An entry is an exact match on `request.path` and must start with `/`. An entry starting with `re:` is a regex matched with `re.fullmatch` (the whole path, so `re:/health` does not hide `/health/x`). Anchor patterns tightly: a broad regex hides real traffic, and exclusion applies whatever the status, so 404s and 5xx on an excluded path also vanish from logs, traces and metrics. There are no globs and no trailing-slash normalisation: list `/healthz` and `/healthz/` if both are served.
+- **Regex cost:** patterns run with `fullmatch` on the attacker-controlled `request.path` on every request, in up to three middleware. Prefer exact entries, and keep regexes simple and anchored with no nested quantifiers such as `re:(/?a+)+z`, which can stall a worker for seconds on a crafted path.
+- `request.path` is matched, without the query string but including any `SCRIPT_NAME` prefix.
+- `/metrics` is never excluded implicitly; list it if you want it out of a signal.
+- Env vars are comma-separated, so a regex containing a comma (`{1,3}`) must be a list item in the `OBSERVE_KIT` dict; a bare string, in the env var or the dict, is split on commas.
+- **Tracing:** an excluded request gets no span, no `X-Trace-Id` response header and no `trace_id`/`span_id` on the request context, and an incoming `traceparent` is ignored. Spans that instrumentation opens during the request (database, HTTP client, cache) are not recorded either: the middleware makes an unsampled parent current, which the default `ParentBased` sampler honours. A custom sampler that ignores the parent can still record them.
+- **Logging:** the `request_complete` line from `observed_exception_handler` (DRF 5xx) honours the same exclusions. Sentry capture does not.
+- Request context, timing and DB tracking still run for excluded requests; only the log line, span and metrics are skipped.
+- A path excluded from metrics is not counted in `http_requests_in_progress` either. Unresolved-route classification (`CLASSIFY_UNRESOLVED_ROUTES`) is skipped only for a path excluded from all three signals; if any signal still emits, it keeps its `route` label.
+- Sentry error capture and transactions, and `audit()`, are not affected by these settings.
+- An invalid entry (not a string, not starting with `/` or `re:`, bad regex) is reported by `manage.py check` as `observe_kit.E006`, and the logging, tracing and metrics middleware raise `ImproperlyConfigured` when loaded. Other components are not affected. `RequestContextMiddleware` only logs a warning for an invalid entry instead of raising: it must not stop the app before `manage.py check` can report `E006`.
 
 ### Metrics endpoint access control
 
@@ -91,6 +124,18 @@ Without `request.tenant.id` or a trusted `X-Tenant-ID`, the tenant ID is the fir
 | `METRICS_TOKEN` | `str \| None` | `None` | `OBSERVE_KIT_METRICS_TOKEN` | Bearer token required when `METRICS_AUTH == "token"`. Compared with `hmac.compare_digest`. Empty / missing token rejects every request. |
 
 Recommended for production: configure `"token"` mode and pass the token to your Prometheus scrape config under `authorization.credentials`. Use `"staff"` mode when only humans on the Django admin should be able to scrape.
+
+### In-flight requests gauge
+
+| Key | Type | Default | Env var | Notes |
+|---|---|---|---|---|
+| `METRICS_IN_PROGRESS` | `bool` | `True` | `OBSERVE_KIT_METRICS_IN_PROGRESS` | Emit `http_requests_in_progress`. Set `False` to emit no such series. |
+
+`http_requests_in_progress` is a gauge with no labels (one series): the number of requests being handled, as a saturation signal. It is on by default.
+
+- It counts a request from `PrometheusRequestMiddleware.process_request` to its `process_response`, and is also released on an exception or if the request is cancelled (for example an ASGI client disconnect). A cancellation landing in the microsecond window while the increment runs in the worker thread can leave the gauge one too high until the worker restarts. Requests short-circuited by middleware listed before it are not counted.
+- A streamed response (`StreamingHttpResponse`) stops counting once its headers are ready, not when the body finishes.
+- With `PROMETHEUS_MULTIPROC_DIR` it uses `multiprocess_mode="livesum"`: `/metrics` sums the live workers. Without it, the value is the answering worker's own.
 
 ### Metrics histogram buckets
 

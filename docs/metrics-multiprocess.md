@@ -89,8 +89,9 @@ Keep `child_exit` either way.
   it on a separate endpoint.
 - Counters and histograms keep the contribution of workers that exited, so they stay
   monotonic. Gauges must declare a `multiprocess_mode`: use `livesum` for in-progress
-  values, which drops a dead worker once `mark_process_dead` runs. This library does not
-  yet export a gauge of its own.
+  values, which drops a dead worker once `mark_process_dead` runs. This library exports
+  `http_requests_in_progress` this way. A worker killed without the gunicorn `child_exit`
+  hook (see above) calling `mark_process_dead` leaves its last in-flight count in the sum.
 
 ## Startup warning
 

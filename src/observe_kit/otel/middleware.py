@@ -2,10 +2,12 @@ from __future__ import annotations
 
 import ipaddress
 import logging
+import random
 from typing import TYPE_CHECKING, Any, Optional
 from urllib.parse import urlencode
 
 from django.utils.deprecation import MiddlewareMixin
+from opentelemetry import context as otel_context
 from opentelemetry import trace
 from opentelemetry.context import Context
 from opentelemetry.propagate import extract
@@ -13,6 +15,7 @@ from opentelemetry.trace import SpanContext, SpanKind, Status, StatusCode, Trace
 
 from ..conf import PII_SINK_OTEL, QUERY_REDACTED, QUERY_SECRET_KEYS, cgi_header_name
 from ..context import get_request_context, reset_request_context, set_request_context
+from ..paths import matcher_for_signal
 from ..pii_rules import PiiLevel, effective_sets, get_pii_config, sanitize_mapping
 from ..settings import get_observe_kit_settings
 from .config import SpanNamer, enrich_span
@@ -102,6 +105,7 @@ class TraceContextMiddleware(MiddlewareMixin):
     def __init__(self, get_response: Optional[Any] = None) -> None:
         super().__init__(get_response)
         self.namer = SpanNamer()
+        self._exclude = matcher_for_signal(get_observe_kit_settings(), "tracing")
 
     def _extract_trace_context_with_zero_parent(
         self, traceparent: str, fallback_context: Any
@@ -141,7 +145,34 @@ class TraceContextMiddleware(MiddlewareMixin):
             logger.debug("Failed to parse traceparent header", extra={"error": str(e)})
             return fallback_context
 
+    @staticmethod
+    def _suppress_children(request: "HttpRequest") -> None:
+        """Make spans opened during an excluded request (DB, HTTP, cache) non-recording.
+
+        With no current span they would become orphan root traces. An invalid parent does
+        not help (the SDK starts a new trace), so use a valid but unsampled one, which a
+        ``ParentBased`` sampler (the SDK default) honours. Restored in ``process_response``.
+        """
+        try:
+            parent = SpanContext(
+                trace_id=random.getrandbits(128) or 1,
+                span_id=random.getrandbits(64) or 1,
+                is_remote=False,
+                trace_flags=TraceFlags(TraceFlags.DEFAULT),
+            )
+            ctx = trace.set_span_in_context(trace.NonRecordingSpan(parent))
+            # Remember the context to restore rather than a Token: under ASGI,
+            # MiddlewareMixin runs the two hooks in different contexts, where
+            # ``detach(token)`` raises "created in a different Context".
+            request._observe_kit_excluded_prev = otel_context.get_current()
+            otel_context.attach(ctx)
+        except Exception:  # noqa: BLE001 - never break a request over tracing hygiene
+            logger.debug("Failed to suppress child spans for excluded path", exc_info=True)
+
     def process_request(self, request: "HttpRequest") -> None:
+        if self._exclude and self._exclude.matches(request.path):
+            self._suppress_children(request)
+            return None
         span_context_manager: Optional[Any] = None
         span: Optional[Any] = None
         try:
@@ -298,6 +329,12 @@ class TraceContextMiddleware(MiddlewareMixin):
         span.set_status(Status(StatusCode.ERROR, message))
 
     def process_response(self, request: "HttpRequest", response: "HttpResponse") -> "HttpResponse":
+        prev = vars(request).get("_observe_kit_excluded_prev")
+        if prev is not None:
+            request._observe_kit_excluded_prev = None
+            otel_context.attach(prev)
+            reset_request_context()
+            return response
         try:
             span = getattr(request, "_observe_kit_span", None)
             if span:
@@ -305,6 +342,11 @@ class TraceContextMiddleware(MiddlewareMixin):
                 context = get_request_context()
                 if context.route:
                     span.set_attribute("http.route", scrub_span_value(context.route))
+                    if getattr(request, "_observe_kit_route_classified", False):
+                        # The span was named with the raw path before routing. Per OTel
+                        # semconv an unmatched request is named just "{METHOD}"; the
+                        # bounded label stays in http.route.
+                        span.update_name(scrub_span_text(str(request.method)))
 
                 status_code = getattr(response, "status_code", None)
 
