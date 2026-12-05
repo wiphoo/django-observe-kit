@@ -42,7 +42,10 @@ class Outputs:
         self.exporter = exporter
 
     def json_lines(self) -> list[dict[str, Any]]:
-        return [json.loads(line) for line in self.stream.getvalue().splitlines()]
+        # Root-logger lines from other threads (late exporter or SDK logging) can land in the
+        # stream while a test runs; keep the lines the test itself logged.
+        lines = [json.loads(line) for line in self.stream.getvalue().splitlines()]
+        return [line for line in lines if line.get("logger") == "app.test_log_sanitization"]
 
     def otel_records(self) -> list[Any]:
         return [item.log_record for item in self.exporter.get_finished_logs()]
