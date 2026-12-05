@@ -356,7 +356,8 @@ def get_observe_kit_settings() -> ObserveKitSettings:
         "TRUST_INCOMING_TRACE_CONTEXT", "OBSERVE_KIT_TRUST_INCOMING_TRACE_CONTEXT", default=False
     )
     # Strict bool parsing: only canonical truthy strings enable trust. Refuses
-    # to interpret "0", "no", "off", "" as truthy — security-sensitive flag.
+    # to interpret "0", "no", "off" as truthy — security-sensitive flag. Empty
+    # or whitespace-only means "not set": the default False.
     trust_incoming_trace_context = _as_strict_bool(raw_trust_trace, default=False)
 
     raw_trace_sources = _get(
@@ -372,10 +373,10 @@ def get_observe_kit_settings() -> ObserveKitSettings:
     raw_validate_order = _get(
         "VALIDATE_MIDDLEWARE_ORDER", "OBSERVE_KIT_VALIDATE_MIDDLEWARE_ORDER", default=True
     )
-    # Strict bool: recognise "0"/"no"/"off" as False, not True. _as_bool treats
-    # everything except "false" as True, which silently ignores common env-var
-    # conventions; default stays True so unrecognised input doesn't disable the
-    # validator unexpectedly.
+    # Strict bool: recognise "0"/"no"/"off" as False, not True (_as_bool treats
+    # everything except "false" as True). Empty or whitespace-only means "not
+    # set": the default True, so a blank templated env var doesn't disable the
+    # validator.
     validate_middleware_order = _as_strict_bool(raw_validate_order, default=True)
 
     raw_max_cardinality = _get(

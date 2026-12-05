@@ -6,11 +6,7 @@ All notable changes to this project will be documented in this file.
 
 ### Upgrade notes
 
-- **Empty boolean settings now mean "not set".** For `METRICS_IN_PROGRESS`, `VALIDATE_MIDDLEWARE_ORDER`, `TRUST_INCOMING_TRACE_CONTEXT` and `TENANT_HEADER_TRUSTED`, an empty or whitespace-only value (from an `OBSERVE_KIT_*` environment variable or the `OBSERVE_KIT` dict) now uses the default, as `CLASSIFY_UNRESOLVED_ROUTES` already did. Before, it was read as false, which silently turned off `METRICS_IN_PROGRESS` and `VALIDATE_MIDDLEWARE_ORDER` (both on by default) when the variable was set but empty, for example from a templated env file. Affected: deployments that set one of these to an empty string. If you relied on an empty value to disable one of them, set it to `false`. The two trust flags default to false, so their behaviour does not change.
-
-### Fixed
-
-- An empty or whitespace-only value for `METRICS_IN_PROGRESS` or `VALIDATE_MIDDLEWARE_ORDER` no longer turns the feature off; it keeps the default `True`.
+- **Empty boolean settings mean "not set" (#310).** For `METRICS_IN_PROGRESS`, `VALIDATE_MIDDLEWARE_ORDER`, `TRUST_INCOMING_TRACE_CONTEXT` and `TENANT_HEADER_TRUSTED`, an empty or whitespace-only value (from an `OBSERVE_KIT_*` environment variable or the `OBSERVE_KIT` dict) now uses the default, as `CLASSIFY_UNRESOLVED_ROUTES` already did. Before, it was read as false, which silently turned off `METRICS_IN_PROGRESS` and `VALIDATE_MIDDLEWARE_ORDER` (both on by default) when the variable was set but empty, for example from a templated env file. If you relied on an empty value to disable one of them, set it to `false`. The two trust flags default to false, so their behaviour does not change. A key present in the `OBSERVE_KIT` dict still wins over the environment variable even when blank.
 
 ### Changed
 

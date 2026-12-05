@@ -191,3 +191,14 @@ def test_blank_boolean_uses_default(
         config[key] = blank
     with override_settings(OBSERVE_KIT=config):
         assert getattr(get_observe_kit_settings(), attr) is default
+
+
+def test_blank_dict_key_wins_over_env(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A blank key present in the dict is not overridden by the env var (documented)."""
+    from django.test import override_settings
+
+    from observe_kit.settings import get_observe_kit_settings
+
+    monkeypatch.setenv("OBSERVE_KIT_METRICS_IN_PROGRESS", "false")
+    with override_settings(OBSERVE_KIT={"METRICS_IN_PROGRESS": ""}):
+        assert get_observe_kit_settings().metrics_in_progress is True
