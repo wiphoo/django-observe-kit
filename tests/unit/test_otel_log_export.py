@@ -11,9 +11,8 @@ import pytest
 
 @pytest.fixture(autouse=True)
 def reset_otel_globals(monkeypatch: pytest.MonkeyPatch) -> None:
-    from opentelemetry.sdk._logs import LoggingHandler
-
     from observe_kit.otel import config as otel_config
+    from observe_kit.otel.config import LoggingHandler
 
     monkeypatch.setattr(otel_config, "_TRACING_INITIALIZED", False)
     monkeypatch.setattr(otel_config, "_LOG_EXPORT_INITIALIZED", False)
@@ -51,9 +50,7 @@ def test_init_tracing_sets_logger_provider() -> None:
 
 def test_init_tracing_adds_logging_handler() -> None:
     """init_tracing() adds a LoggingHandler to the root logger."""
-    from opentelemetry.sdk._logs import LoggingHandler
-
-    from observe_kit.otel.config import init_tracing
+    from observe_kit.otel.config import LoggingHandler, init_tracing
 
     root_logger = logging.getLogger()
 
@@ -68,10 +65,8 @@ def test_init_tracing_adds_logging_handler() -> None:
 
 def test_init_tracing_reinstalls_logging_handler_when_missing() -> None:
     """A repeated init_tracing() call should restore the OTEL handler if it was removed."""
-    from opentelemetry.sdk._logs import LoggerProvider, LoggingHandler
-
     from observe_kit.otel import config as otel_config
-    from observe_kit.otel.config import init_tracing
+    from observe_kit.otel.config import LoggerProvider, LoggingHandler, init_tracing
 
     root_logger = logging.getLogger()
 
