@@ -8,6 +8,7 @@ import hashlib
 import io
 import json
 import logging
+import re
 import time
 from collections import namedtuple
 from collections.abc import Iterator
@@ -24,14 +25,22 @@ from observe_kit.logging.config import RequestFormatter, configure_logging
 from observe_kit.otel.config import _ensure_otel_logging_handler, _SafeOTelLogHandler
 from observe_kit.pii_rules import PiiConfig, get_pii_config, set_pii_config
 
+
+def _major_minor(release: str) -> tuple[int, int]:
+    """``(major, minor)`` of a release string; tolerant of ``4.0rc1`` or ``3.3.0.dev1``."""
+    match = re.match(r"(\d+)(?:\.(\d+))?", release)
+    return (int(match.group(1)), int(match.group(2) or 0)) if match else (0, 0)
+
+
 # ``exc_info_as_array`` first behaves as tested in python-json-logger 3.3.0.
-_JSON_LOGGER_VERSION = tuple(int(x) for x in version("python-json-logger").split(".")[:2])
-_JSON_LOGGER_HAS_EXC_AS_ARRAY = _JSON_LOGGER_VERSION >= (3, 3)
+_JSON_LOGGER_HAS_EXC_AS_ARRAY = _major_minor(version("python-json-logger")) >= (3, 3)
 
 EMAIL = "alice@example.com"
 SECRET = "s3cr3t-value"
 PHONE = "0812345678"
 LEAKS = (EMAIL, SECRET, PHONE)
+_APP_LOGGERS = "app."  # loggers the tests log through; anything else is a stray
+_TEST_LOGGER = "app.test_log_sanitization"
 
 
 class Outputs:
@@ -43,12 +52,21 @@ class Outputs:
 
     def json_lines(self) -> list[dict[str, Any]]:
         # Root-logger lines from other threads (late exporter or SDK logging) can land in the
-        # stream while a test runs; keep the lines the test itself logged.
+        # outputs while a test runs; keep what the test itself logged.
         lines = [json.loads(line) for line in self.stream.getvalue().splitlines()]
-        return [line for line in lines if line.get("logger") == "app.test_log_sanitization"]
+        return [line for line in lines if str(line.get("logger")).startswith(_APP_LOGGERS)]
+
+    def lines(self, count: int) -> list[dict[str, Any]]:
+        """Exactly ``count`` test lines; on a mismatch the failure shows the raw stream."""
+        found = self.json_lines()
+        assert len(found) == count, f"expected {count} lines: {self.stream.getvalue()[:1000]}"
+        return found
 
     def otel_records(self) -> list[Any]:
-        return [item.log_record for item in self.exporter.get_finished_logs()]
+        finished = self.exporter.get_finished_logs()
+        return [
+            i.log_record for i in finished if i.instrumentation_scope.name.startswith(_APP_LOGGERS)
+        ]
 
     def texts(self) -> dict[str, str]:
         otel = " ".join(f"{r.body!r} {dict(r.attributes)!r}" for r in self.otel_records())
@@ -82,7 +100,7 @@ def outputs() -> Iterator[Outputs]:
 
 @pytest.fixture
 def log() -> logging.Logger:
-    return logging.getLogger("app.test_log_sanitization")
+    return logging.getLogger(_TEST_LOGGER)
 
 
 def test_extra_fields_get_credential_redaction_and_field_rules(
@@ -102,7 +120,7 @@ def test_extra_fields_get_credential_redaction_and_field_rules(
     log.info("hello", extra=extra)
 
     outputs.assert_clean()
-    (line,) = outputs.json_lines()
+    (line,) = outputs.lines(1)
     assert line["password"] == "[Filtered]"
     assert line["email"] == "a***@example.com"
     assert line["count"] == 3
@@ -158,7 +176,7 @@ def test_exception_text_and_stack_info(outputs: Outputs, log: logging.Logger) ->
     except ValueError as exc:
         log.exception("boom %s", exc, stack_info=True)
     outputs.assert_clean(EMAIL, SECRET)
-    (line,) = outputs.json_lines()
+    (line,) = outputs.lines(1)
     assert "ValueError: bad a***@example.com" in line["exc_info"]
     assert line["stack_info"].startswith("Stack (most recent call last)")
     attributes = outputs.otel_records()[0].attributes
@@ -247,7 +265,7 @@ def test_operator_rules_win(
 ) -> None:
     with observe_kit_settings({"EXTRA_DROP_HEADERS": ["token"], "EXTRA_MASK_FIELDS": ["password"]}):
         log.info("x", extra={"token": SECRET, "password": SECRET})
-    (line,) = outputs.json_lines()
+    (line,) = outputs.lines(1)
     assert "token" not in line
     assert line["password"] == "s3***"
 
@@ -424,7 +442,7 @@ def test_repeated_and_many_converted_objects_are_not_mistaken_for_cycles(
     log.info("x", extra={"repeated": [item, item, row, row]})
     log.info("x", extra={"many": [Item(n) for n in range(80)] + [Row(n) for n in range(80)]})
 
-    repeated, many = outputs.json_lines()
+    repeated, many = outputs.lines(2)
     assert repeated["repeated"] == [{"n": 1}, {"n": 1}, {"n": 2}, {"n": 2}]
     assert many["many"] == [{"n": n} for n in range(80)] * 2
 
@@ -447,7 +465,23 @@ def test_querydict_extra_and_msg(outputs: Outputs, log: logging.Logger) -> None:
     log.info("post", extra={"post": query})
     log.info(query)
     outputs.assert_clean()
-    first, second = outputs.json_lines()
+    first, second = outputs.lines(2)
     expected = {"password": "[Filtered]", "email": "a***@example.com", "n": "1"}
     assert first["post"] == expected
     assert {k: second[k] for k in expected} == expected
+
+
+@pytest.mark.parametrize(
+    ("release", "expected"),
+    [
+        ("3.0.0", (3, 0)),
+        ("3.3.0", (3, 3)),
+        ("4.2.0", (4, 2)),
+        ("4.0rc1", (4, 0)),
+        ("3.3.0.dev1", (3, 3)),
+        ("5", (5, 0)),
+        ("weird", (0, 0)),
+    ],
+)
+def test_major_minor_parses_release_strings(release: str, expected: tuple[int, int]) -> None:
+    assert _major_minor(release) == expected

@@ -101,15 +101,20 @@ def observe_kit_settings() -> Callable[[dict[str, Any]], contextlib.AbstractCont
 
 @pytest.fixture(autouse=True)
 def _restore_pii_config() -> Iterator[None]:
-    """Restore the raw global PII config (possibly None) after each test.
+    """Restore the raw global PII config (possibly None) and its levels after each test.
 
-    ``configure_logging(pii_levels=...)`` installs it globally and would otherwise leak into
-    later tests in the same process (for example Sentry scrubbing resolving to ``NONE``).
+    ``configure_logging(pii_levels=...)`` installs a new config globally and
+    ``configure_logging(pii_level=...)`` mutates the current one in place; either would
+    otherwise leak into later tests in the same process (for example Sentry scrubbing
+    resolving to ``NONE``).
     """
     import observe_kit.pii_rules as pii_rules
 
     before = pii_rules._global_pii_config
+    levels = dict(before._levels) if before is not None else None
     yield
+    if before is not None and levels is not None:
+        before._levels = levels
     pii_rules._global_pii_config = before
 
 
