@@ -228,6 +228,7 @@ def test_over_budget_extra_keeps_the_other_record_fields(
 def test_ordinary_large_data_is_within_budget(outputs: Outputs, log: logging.Logger) -> None:
     rows = [{"id": n, "name": "row"} for n in range(2000)]
     log.info("x", extra={"rows": rows})
+    assert "rows" in outputs.json_lines()[0], outputs.stream.getvalue()[:500]
     assert outputs.json_lines()[0]["rows"] == rows
 
 
@@ -311,5 +312,5 @@ def test_a_huge_items_view_is_read_within_the_node_budget() -> None:
 def test_items_view_is_not_read_as_positional_pairs(outputs: Outputs, log: logging.Logger) -> None:
     log.info("x", extra={"d": {"password": SECRET, "a": "b"}.items()})
     outputs.assert_clean(SECRET)
-    assert "d" in outputs.json_lines()[0], outputs.stream.getvalue()
+    assert "d" in outputs.json_lines()[0], outputs.stream.getvalue()[:500]
     assert outputs.json_lines()[0]["d"] == {"password": "[Filtered]", "a": "b"}
