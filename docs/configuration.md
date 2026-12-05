@@ -109,11 +109,12 @@ OBSERVE_KIT = {
 - `request.path` is matched, without the query string but including any `SCRIPT_NAME` prefix.
 - `/metrics` is never excluded implicitly; list it if you want it out of a signal.
 - Env vars are comma-separated, so a regex containing a comma (`{1,3}`) must be a list item in the `OBSERVE_KIT` dict; a bare string, in the env var or the dict, is split on commas.
-- **Tracing:** an excluded request gets no span, no `X-Trace-Id` response header and no `trace_id`/`span_id` on the request context, and an incoming `traceparent` is ignored.
+- **Tracing:** an excluded request gets no span, no `X-Trace-Id` response header and no `trace_id`/`span_id` on the request context, and an incoming `traceparent` is ignored. Spans that instrumentation opens during the request (database, HTTP client, cache) are not recorded either: the middleware makes an unsampled parent current, which the default `ParentBased` sampler honours. A custom sampler that ignores the parent can still record them.
+- **Logging:** the `request_complete` line from `observed_exception_handler` (DRF 5xx) honours the same exclusions. Sentry capture does not.
 - Request context, timing and DB tracking still run for excluded requests; only the log line, span and metrics are skipped.
 - A path excluded from metrics is not counted in `http_requests_in_progress` either. Unresolved-route classification (`CLASSIFY_UNRESOLVED_ROUTES`) is skipped only for a path excluded from all three signals; if any signal still emits, it keeps its `route` label.
 - Sentry error capture and transactions, and `audit()`, are not affected by these settings.
-- An invalid entry (not a string, not starting with `/` or `re:`, bad regex) is reported by `manage.py check` as `observe_kit.E006`, and the logging, tracing and metrics middleware raise `ImproperlyConfigured` when loaded. Other components are not affected.
+- An invalid entry (not a string, not starting with `/` or `re:`, bad regex) is reported by `manage.py check` as `observe_kit.E006`, and the logging, tracing and metrics middleware raise `ImproperlyConfigured` when loaded. Other components are not affected. `RequestContextMiddleware` only logs a warning for an invalid entry instead of raising: it must not stop the app before `manage.py check` can report `E006`.
 
 ### Metrics endpoint access control
 

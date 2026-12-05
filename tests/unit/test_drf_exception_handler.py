@@ -111,3 +111,43 @@ def test_observed_exception_handler_without_sentry() -> None:
             result = observed_exception_handler(exc, context)
 
             assert result.status_code == status.HTTP_500_INTERNAL_SERVER_ERROR
+
+
+def _handle(path: str, **cfg: object) -> Mock:
+    from django.test import override_settings
+
+    from observe_kit.drf.exception_handler import observed_exception_handler
+
+    context = {"request": RequestFactory().get(path)}
+    with override_settings(OBSERVE_KIT=cfg):
+        with patch("observe_kit.drf.exception_handler.exception_handler", return_value=None):
+            with patch("observe_kit.drf.exception_handler.log_request_complete") as mock_log:
+                observed_exception_handler(ValueError("boom"), context)
+    return mock_log
+
+
+def test_exception_handler_skips_log_on_logging_excluded_path() -> None:
+    assert not _handle("/healthz", EXCLUDE_PATHS=["/healthz"]).called
+    assert not _handle("/h/1", EXCLUDE_PATHS_LOGGING=["re:/h/[0-9]+"]).called
+
+
+def test_exception_handler_still_logs_other_paths_and_other_signal_exclusions() -> None:
+    assert _handle("/other", EXCLUDE_PATHS=["/healthz"]).called
+    assert _handle("/healthz", EXCLUDE_PATHS_TRACING=["/healthz"]).called
+
+
+def test_exception_handler_logs_and_does_not_raise_on_invalid_exclusion_config() -> None:
+    assert _handle("/healthz", EXCLUDE_PATHS=["no-slash"]).called
+
+
+def test_exception_handler_excluded_path_still_captures_sentry() -> None:
+    from django.test import override_settings
+
+    from observe_kit.drf.exception_handler import observed_exception_handler
+
+    context = {"request": RequestFactory().get("/healthz")}
+    with override_settings(OBSERVE_KIT={"EXCLUDE_PATHS": ["/healthz"]}):
+        with patch("observe_kit.drf.exception_handler.exception_handler", return_value=None):
+            with patch("sentry_sdk.capture_exception") as cap:
+                observed_exception_handler(ValueError("boom"), context)
+    cap.assert_called_once()

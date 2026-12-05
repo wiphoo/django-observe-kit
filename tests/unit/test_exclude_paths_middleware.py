@@ -98,6 +98,7 @@ def test_excluded_path_exception_does_not_leak_span() -> None:
         request = rf.get("/healthz")
         mw.process_request(request)
         mw.process_exception(request, ValueError("boom"))
+        mw.process_response(request, HttpResponse(status=500))
     assert not _traced(request)
 
 
@@ -309,3 +310,59 @@ def test_async_excluded_path_gets_no_log_and_no_span() -> None:
 def test_async_non_excluded_path_still_logged_and_traced() -> None:
     request, log = _run_async("/other", EXCLUDE_PATHS=["/healthz"])
     assert _logged(log) and _traced(request)
+
+
+# --- child spans of excluded requests ---------------------------------------------------------
+
+
+@pytest.fixture
+def sdk() -> Iterator[Tuple[Any, Any]]:
+    from opentelemetry.sdk.trace import TracerProvider
+    from opentelemetry.sdk.trace.export import SimpleSpanProcessor
+    from opentelemetry.sdk.trace.export.in_memory_span_exporter import InMemorySpanExporter
+
+    exporter = InMemorySpanExporter()
+    provider = TracerProvider()
+    provider.add_span_processor(SimpleSpanProcessor(exporter))
+    with patch("observe_kit.otel.middleware.trace.get_tracer", provider.get_tracer):
+        yield provider, exporter
+
+
+def _run_with_child(provider: Any, path: str) -> None:
+    """Run the tracing middleware around a view that opens a child span (e.g. a DB call)."""
+    from opentelemetry import trace
+
+    def view(request: HttpRequest) -> HttpResponse:
+        with provider.get_tracer("db").start_as_current_span("SELECT 1"):
+            pass
+        return HttpResponse()
+
+    with override_settings(OBSERVE_KIT={"EXCLUDE_PATHS": ["/healthz"]}):
+        TraceContextMiddleware(view)(rf.get(path))
+    assert not trace.get_current_span().get_span_context().is_valid  # nothing leaked
+
+
+def test_child_spans_of_excluded_request_are_not_exported(sdk: Tuple[Any, Any]) -> None:
+    provider, exporter = sdk
+    _run_with_child(provider, "/healthz")
+    assert [s.name for s in exporter.get_finished_spans()] == []
+
+
+def test_child_spans_of_traced_request_are_parented(sdk: Tuple[Any, Any]) -> None:
+    provider, exporter = sdk
+    _run_with_child(provider, "/other")
+    spans = {s.name: s for s in exporter.get_finished_spans()}
+    assert set(spans) == {"GET /other", "SELECT 1"}
+    assert spans["SELECT 1"].parent.span_id == spans["GET /other"].context.span_id
+
+
+def test_excluded_request_exception_path_detaches_context(sdk: Tuple[Any, Any]) -> None:
+    from opentelemetry import trace
+
+    with override_settings(OBSERVE_KIT={"EXCLUDE_PATHS": ["/healthz"]}):
+        mw = TraceContextMiddleware(Mock())
+        request = rf.get("/healthz")
+        mw.process_request(request)
+        mw.process_exception(request, ValueError("boom"))
+        mw.process_response(request, HttpResponse(status=500))
+    assert not trace.get_current_span().get_span_context().is_valid

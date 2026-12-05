@@ -2,10 +2,12 @@ from __future__ import annotations
 
 import ipaddress
 import logging
+import random
 from typing import TYPE_CHECKING, Any, Optional
 from urllib.parse import urlencode
 
 from django.utils.deprecation import MiddlewareMixin
+from opentelemetry import context as otel_context
 from opentelemetry import trace
 from opentelemetry.context import Context
 from opentelemetry.propagate import extract
@@ -143,8 +145,29 @@ class TraceContextMiddleware(MiddlewareMixin):
             logger.debug("Failed to parse traceparent header", extra={"error": str(e)})
             return fallback_context
 
+    @staticmethod
+    def _suppress_children(request: "HttpRequest") -> None:
+        """Make spans opened during an excluded request (DB, HTTP, cache) non-recording.
+
+        With no current span they would become orphan root traces. An invalid parent does
+        not help (the SDK starts a new trace), so use a valid but unsampled one, which a
+        ``ParentBased`` sampler (the SDK default) honours. Detached in ``process_response``.
+        """
+        try:
+            parent = SpanContext(
+                trace_id=random.getrandbits(128) or 1,
+                span_id=random.getrandbits(64) or 1,
+                is_remote=False,
+                trace_flags=TraceFlags(TraceFlags.DEFAULT),
+            )
+            ctx = trace.set_span_in_context(trace.NonRecordingSpan(parent))
+            request._observe_kit_excluded_token = otel_context.attach(ctx)
+        except Exception:  # noqa: BLE001 - never break a request over tracing hygiene
+            logger.debug("Failed to suppress child spans for excluded path", exc_info=True)
+
     def process_request(self, request: "HttpRequest") -> None:
         if self._exclude and self._exclude.matches(request.path):
+            self._suppress_children(request)
             return None
         span_context_manager: Optional[Any] = None
         span: Optional[Any] = None
@@ -302,6 +325,14 @@ class TraceContextMiddleware(MiddlewareMixin):
         span.set_status(Status(StatusCode.ERROR, message))
 
     def process_response(self, request: "HttpRequest", response: "HttpResponse") -> "HttpResponse":
+        token = vars(request).get("_observe_kit_excluded_token")
+        if token is not None:
+            request._observe_kit_excluded_token = None
+            try:
+                otel_context.detach(token)
+            except Exception:  # noqa: BLE001
+                logger.debug("Failed to detach excluded-path context", exc_info=True)
+            return response
         try:
             span = getattr(request, "_observe_kit_span", None)
             if span:
