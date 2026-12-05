@@ -8,6 +8,10 @@ All notable changes to this project will be documented in this file.
 
 - **Empty boolean settings mean "not set" (#310).** For `METRICS_IN_PROGRESS`, `VALIDATE_MIDDLEWARE_ORDER`, `TRUST_INCOMING_TRACE_CONTEXT` and `TENANT_HEADER_TRUSTED`, an empty or whitespace-only value (from an `OBSERVE_KIT_*` environment variable or the `OBSERVE_KIT` dict) now uses the default, as `CLASSIFY_UNRESOLVED_ROUTES` already did. Before, it was read as false, which silently turned off `METRICS_IN_PROGRESS` and `VALIDATE_MIDDLEWARE_ORDER` (both on by default) when the variable was set but empty, for example from a templated env file. If you relied on an empty value to disable one of them, set it to `false`. The two trust flags default to false, so their behaviour does not change. A key present in the `OBSERVE_KIT` dict still wins over the environment variable even when blank.
 
+### Fixed
+
+- `re:` entries in `EXCLUDE_PATHS*` are no longer tried on request paths longer than 512 characters, so such a path is not excluded by a regex (exact entries are unaffected). This bounds the cost of slow polynomial patterns on long attacker-chosen paths. It does not make exponential patterns such as `re:(/?a+)+z` safe. See [Excluding paths](https://github.com/wiphoo/django-observe-kit/blob/main/docs/configuration.md#excluding-paths).
+
 ### Changed
 
 - CI now also runs the unit tests on Python 3.13.

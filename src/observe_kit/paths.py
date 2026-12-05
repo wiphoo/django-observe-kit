@@ -5,6 +5,10 @@ prefixed ``re:`` is a regex applied with :func:`re.fullmatch`, so a pattern can 
 more than it spells out. ``request.path`` is percent-decoded (``/a%3Fb`` arrives as
 ``/a?b``, ``/a%20b`` as ``/a b``), so exact entries match the decoded form and may contain
 ``?``, ``#`` or spaces.
+
+A path longer than :data:`MAX_REGEX_PATH_LENGTH` characters is never tried against a regex
+entry (exact entries still apply). That bounds slow polynomial patterns on long
+attacker-chosen paths; it does not make exponential patterns safe.
 """
 
 from __future__ import annotations
@@ -18,6 +22,10 @@ if TYPE_CHECKING:
     from .settings import ObserveKitSettings
 
 RE_PREFIX: Final = "re:"
+# Paths longer than this are not tested against ``re:`` entries (fail open: not excluded).
+# Bounds polynomial patterns such as ``.*.*.*x``. It does NOT bound exponential ones such as
+# ``(/?a+)+z``, which stall on a path of about 26 characters. Not a setting: use an exact entry.
+MAX_REGEX_PATH_LENGTH: Final = 512
 
 
 class PathMatcher:
@@ -35,7 +43,9 @@ class PathMatcher:
         return bool(self._exact or self._regexes)
 
     def matches(self, path: str) -> bool:
-        return path in self._exact or any(rx.fullmatch(path) for rx in self._regexes)
+        return path in self._exact or (
+            len(path) <= MAX_REGEX_PATH_LENGTH and any(rx.fullmatch(path) for rx in self._regexes)
+        )
 
 
 def _entry_error(entry: object) -> str | None:

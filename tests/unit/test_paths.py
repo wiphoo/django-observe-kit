@@ -1,12 +1,19 @@
 """Unit tests for the shared path-exclusion matcher."""
 
-from typing import Any
+import signal
+from contextlib import contextmanager
+from typing import Any, Iterator
 
 import pytest
 from django.core.exceptions import ImproperlyConfigured
 from django.test import RequestFactory
 
-from observe_kit.paths import compile_matcher, matcher_for_signal, validate_entries
+from observe_kit.paths import (
+    MAX_REGEX_PATH_LENGTH,
+    compile_matcher,
+    matcher_for_signal,
+    validate_entries,
+)
 from tests.unit.conftest import make_observe_kit_settings
 
 
@@ -89,3 +96,45 @@ def test_legitimate_entries_still_accepted(ok: str) -> None:
 
 def test_inner_space_entry_matches_decoded_path() -> None:
     assert compile_matcher(["/a b"], setting="S").matches("/a b")
+
+
+@contextmanager
+def _time_limit(seconds: float) -> Iterator[None]:
+    """Raise TimeoutError after ``seconds`` so a regression fails instead of hanging CI."""
+
+    def _raise(signum: int, frame: Any) -> None:
+        raise TimeoutError(f"took longer than {seconds}s")
+
+    old = signal.signal(signal.SIGALRM, _raise)
+    signal.setitimer(signal.ITIMER_REAL, seconds)
+    try:
+        yield
+    finally:
+        signal.setitimer(signal.ITIMER_REAL, 0)
+        signal.signal(signal.SIGALRM, old)
+
+
+def test_regex_checked_at_the_limit_and_skipped_above_it() -> None:
+    m = compile_matcher(["re:/a+"], setting="S")
+    assert m.matches("/" + "a" * (MAX_REGEX_PATH_LENGTH - 1))  # length == limit
+    assert not m.matches("/" + "a" * MAX_REGEX_PATH_LENGTH)  # length == limit + 1
+
+
+def test_limit_counts_characters_not_bytes() -> None:
+    m = compile_matcher(["re:.*"], setting="S")
+    assert m.matches("\u00e9" * MAX_REGEX_PATH_LENGTH)
+    assert not m.matches("\u00e9" * (MAX_REGEX_PATH_LENGTH + 1))
+
+
+def test_exact_entry_still_matches_a_very_long_path() -> None:
+    long_path = "/" + "a" * 5000
+    assert compile_matcher([long_path], setting="S").matches(long_path)
+
+
+@pytest.mark.skipif(not hasattr(signal, "SIGALRM"), reason="needs SIGALRM")
+def test_long_path_with_polynomial_regex_returns_quickly() -> None:
+    # `.*.*.*x` is cubic: about 19 s on 4094 characters before the guard. The 5 s alarm only
+    # turns a regression into a failure; it is not a performance threshold.
+    m = compile_matcher(["re:.*.*.*x"], setting="S")
+    with _time_limit(5.0):
+        assert m.matches("a" * 4094) is False

@@ -57,6 +57,13 @@ def _traced(request: HttpRequest) -> bool:
     return hasattr(request, "_observe_kit_span")
 
 
+def test_path_over_regex_limit_is_not_excluded_by_a_regex() -> None:
+    _, log, metrics = _run("/" + "a" * 100, EXCLUDE_PATHS=["re:/a+"])
+    assert not _logged(log) and metrics.call_count == 0
+    _, log, metrics = _run("/" + "a" * 600, EXCLUDE_PATHS=["re:/a+"])
+    assert _logged(log) and metrics.call_count == 1
+
+
 # --- per-middleware -------------------------------------------------------------------------
 
 
