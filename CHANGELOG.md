@@ -4,6 +4,10 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+### Changed
+
+- CI now also runs the unit tests on Python 3.13.
+
 ## [0.2.0] - 2026-12-05
 
 ### Upgrade notes
