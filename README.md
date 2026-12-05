@@ -213,6 +213,7 @@ Audit rows are protected only against [ordinary ORM calls](https://github.com/wi
 - [Configuration reference](https://github.com/wiphoo/django-observe-kit/blob/main/docs/configuration.md)
 - [Middleware reference](https://github.com/wiphoo/django-observe-kit/blob/main/docs/middleware.md)
 - [PII sanitization and known limitations](https://github.com/wiphoo/django-observe-kit/blob/main/docs/pii.md)
+- [Multi-process servers](https://github.com/wiphoo/django-observe-kit/blob/main/docs/metrics-multiprocess.md): `/metrics` under gunicorn
 - [HyperDX quickstart](https://github.com/wiphoo/django-observe-kit/blob/main/docs/HYPERDX_QUICKSTART.md)
 - [Changelog](https://github.com/wiphoo/django-observe-kit/blob/main/CHANGELOG.md)
 - [Security policy](https://github.com/wiphoo/django-observe-kit/blob/main/SECURITY.md): report vulnerabilities privately

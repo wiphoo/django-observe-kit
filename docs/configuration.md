@@ -136,6 +136,12 @@ OBSERVE_KIT = {
 
 Recommended for production: configure `"token"` mode and pass the token to your Prometheus scrape config under `authorization.credentials`. Use `"staff"` mode when only humans on the Django admin should be able to scrape.
 
+### Label cardinality cap
+
+| Key | Type | Default | Env var | Notes |
+|---|---|---|---|---|
+| `METRICS_MAX_LABEL_CARDINALITY` | `int` | `1000` | `OBSERVE_KIT_METRICS_MAX_LABEL_CARDINALITY` | Maximum number of distinct `route` values and, separately, of distinct `tenant` values a process puts in metric labels. Further values are counted under the fixed label `__observe_kit_overflow__`, so client-controlled paths or tenant IDs cannot create unbounded series. `0` disables the cap. A negative number counts as `0`; a value that is not an integer falls back to `1000`. The cap is per process: with `PROMETHEUS_MULTIPROC_DIR` the limit is N workers x the cap (see [Multi-process servers](metrics-multiprocess.md)). Read once, at first use, so changing it needs a restart. |
+
 ### In-flight requests gauge
 
 | Key | Type | Default | Env var | Notes |
@@ -172,6 +178,22 @@ Under gunicorn or any server with several worker processes, set the `PROMETHEUS_
 | Key | Type | Default | Env var | Notes |
 |---|---|---|---|---|
 | `ENABLED` | `bool` | `True` | — | When `False`, `ObserveKitConfig.ready()` is a no-op. Any string other than `"false"` (case-insensitive) evaluates to `True`. |
+
+### System checks
+
+`python manage.py check` reports these ids (they are also listed in the `observe_kit.checks` docstring):
+
+| Id | Level | Meaning |
+|---|---|---|
+| `observe_kit.E001` | Error | Invalid `METRICS_AUTH`. |
+| `observe_kit.E002` | Error | `PROMETHEUS_MULTIPROC_DIR` was set after `prometheus_client` was imported, so storage is in memory. |
+| `observe_kit.E003` | Error | `PROMETHEUS_MULTIPROC_DIR` is set but empty. |
+| `observe_kit.E004` | Error | Invalid `METRICS_*_BUCKETS` setting. |
+| `observe_kit.E005` | Error | Invalid `CLASSIFY_UNRESOLVED_ROUTES`. |
+| `observe_kit.E006` | Error | Invalid `EXCLUDE_PATHS*` entry. |
+| `observe_kit.E007` | Error | Unrecognised value of a [boolean setting](#boolean-settings). |
+| `observe_kit.W001` | Warning | `METRICS_AUTH` is `"token"` but `METRICS_TOKEN` is empty. |
+| `observe_kit.W002` | Warning | `PROMETHEUS_MULTIPROC_DIR` is missing or not a writable directory. |
 
 ## Examples
 

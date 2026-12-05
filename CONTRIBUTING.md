@@ -56,8 +56,8 @@ make init   # installs dependencies (uv sync --all-extras) and sets up pre-commi
 The dev tools (Ruff, mypy, pytest) live in `[dependency-groups]`, not an extra,
 so `uv sync --dev` installs them, as does `make init`.
 
-See [`docs/README.md`](docs/README.md) for how the library is structured and how
-the test suite is organized.
+See [`docs/README.md`](docs/README.md) for the documentation index, and
+[`AGENTS.md`](AGENTS.md) for how the source and test directories are organized.
 
 ---
 
