@@ -10,7 +10,7 @@ All notable changes to this project will be documented in this file.
 
 ### Fixed
 
-- `re:` entries in `EXCLUDE_PATHS*` are no longer tried on request paths longer than 512 characters, so such a path is not excluded by a regex (exact entries are unaffected). This bounds the cost of slow polynomial patterns on long attacker-chosen paths. It does not make exponential patterns such as `re:(/?a+)+z` safe. See [Excluding paths](https://github.com/wiphoo/django-observe-kit/blob/main/docs/configuration.md#excluding-paths).
+- `re:` entries in `EXCLUDE_PATHS*` are no longer tried on decoded request paths longer than 512 characters: such a path is observed (logged, traced, counted) even if a regex would exclude it, and exact entries are unaffected. This is a partial mitigation: it only limits low-degree polynomial patterns. High-degree patterns (`re:.*.*.*.*x` took about 3.8 s at 512 characters) and exponential ones (`re:(/?a+)+z`) are still slow, there is no timeout, and the matcher runs several times per request. Prefer exact or simple anchored entries. See [Excluding paths](https://github.com/wiphoo/django-observe-kit/blob/main/docs/configuration.md#excluding-paths).
 
 ### Changed
 

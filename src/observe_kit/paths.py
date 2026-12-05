@@ -7,8 +7,11 @@ more than it spells out. ``request.path`` is percent-decoded (``/a%3Fb`` arrives
 ``?``, ``#`` or spaces.
 
 A path longer than :data:`MAX_REGEX_PATH_LENGTH` characters is never tried against a regex
-entry (exact entries still apply). That bounds slow polynomial patterns on long
-attacker-chosen paths; it does not make exponential patterns safe.
+entry (exact entries still apply), so it is observed even if a regex would exclude it. This
+only limits the cost of low-degree polynomial patterns; it does not protect against
+high-degree (``.*.*.*.*x``) or exponential patterns, and there is no timeout. Each request
+calls :meth:`PathMatcher.matches` several times (once per middleware), so a slow pattern's
+cost multiplies.
 """
 
 from __future__ import annotations
@@ -22,9 +25,11 @@ if TYPE_CHECKING:
     from .settings import ObserveKitSettings
 
 RE_PREFIX: Final = "re:"
-# Paths longer than this are not tested against ``re:`` entries (fail open: not excluded).
-# Bounds polynomial patterns such as ``.*.*.*x``. It does NOT bound exponential ones such as
-# ``(/?a+)+z``, which stall on a path of about 26 characters. Not a setting: use an exact entry.
+# Paths longer than this (decoded characters) are not tested against ``re:`` entries, so a
+# regex never excludes them (fail open: they are observed). This only caps LOW-degree
+# polynomial cost: ``.*.*.*x`` is fast at 512 characters but ``.*.*.*.*x`` takes seconds and
+# ``.*.*.*.*.*x`` does not finish, and exponential patterns such as ``(/?a+)+z`` stall on
+# about 26 characters. There is no timeout. Prefer exact entries or simple anchored patterns.
 MAX_REGEX_PATH_LENGTH: Final = 512
 
 
