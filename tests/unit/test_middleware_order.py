@@ -209,13 +209,15 @@ def test_strict_bool_parses_no_as_false(monkeypatch) -> None:
     assert cfg.validate_middleware_order is False
 
 
-def test_strict_bool_unknown_value_falls_back_to_default_true(monkeypatch) -> None:
-    """Unrecognised strings preserve the secure default (True for the validator)."""
+def test_strict_bool_unknown_value_raises(monkeypatch) -> None:
+    """An unrecognised string raises instead of silently picking a default."""
+    import pytest
+    from django.core.exceptions import ImproperlyConfigured
     from django.test import override_settings
 
     from observe_kit.settings import get_observe_kit_settings
 
     monkeypatch.setenv("OBSERVE_KIT_VALIDATE_MIDDLEWARE_ORDER", "maybe")
     with override_settings(OBSERVE_KIT={}):
-        cfg = get_observe_kit_settings()
-    assert cfg.validate_middleware_order is True
+        with pytest.raises(ImproperlyConfigured, match="VALIDATE_MIDDLEWARE_ORDER"):
+            get_observe_kit_settings()

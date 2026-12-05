@@ -45,6 +45,10 @@ DEFAULT_DB_TIME_BUCKETS: Tuple[float, ...] = (0.01, 0.05, 0.1, 0.25, 0.5, 1, 2, 
 DEFAULT_DB_QUERIES_BUCKETS: Tuple[float, ...] = (1, 5, 10, 25, 50, 100, 250)
 
 
+class InvalidBooleanSettingError(ImproperlyConfigured):
+    """A boolean ``OBSERVE_KIT`` setting holds a value that is not a recognised boolean."""
+
+
 class MetricsBucketsError(ImproperlyConfigured):
     """A ``METRICS_*_BUCKETS`` setting is not a valid, increasing list of positive numbers."""
 
@@ -358,7 +362,9 @@ def get_observe_kit_settings() -> ObserveKitSettings:
     # Strict bool parsing: only canonical truthy strings enable trust. Refuses
     # to interpret "0", "no", "off" as truthy — security-sensitive flag. Empty
     # or whitespace-only means "not set": the default False.
-    trust_incoming_trace_context = _as_strict_bool(raw_trust_trace, default=False)
+    trust_incoming_trace_context = _as_strict_bool(
+        raw_trust_trace, default=False, name="TRUST_INCOMING_TRACE_CONTEXT"
+    )
 
     raw_trace_sources = _get(
         "TRUSTED_TRACE_SOURCES", "OBSERVE_KIT_TRUSTED_TRACE_SOURCES", default=None
@@ -377,7 +383,9 @@ def get_observe_kit_settings() -> ObserveKitSettings:
     # everything except "false" as True). Empty or whitespace-only means "not
     # set": the default True, so a blank templated env var doesn't disable the
     # validator.
-    validate_middleware_order = _as_strict_bool(raw_validate_order, default=True)
+    validate_middleware_order = _as_strict_bool(
+        raw_validate_order, default=True, name="VALIDATE_MIDDLEWARE_ORDER"
+    )
 
     raw_max_cardinality = _get(
         "METRICS_MAX_LABEL_CARDINALITY", "OBSERVE_KIT_METRICS_MAX_LABEL_CARDINALITY", default=1000
@@ -393,10 +401,14 @@ def get_observe_kit_settings() -> ObserveKitSettings:
     raw_tenant_header = _get(
         "TENANT_HEADER_TRUSTED", "OBSERVE_KIT_TENANT_HEADER_TRUSTED", default=False
     )
-    tenant_header_trusted = _as_strict_bool(raw_tenant_header, default=False)
+    tenant_header_trusted = _as_strict_bool(
+        raw_tenant_header, default=False, name="TENANT_HEADER_TRUSTED"
+    )
 
     metrics_in_progress = _as_strict_bool(
-        _get("METRICS_IN_PROGRESS", "OBSERVE_KIT_METRICS_IN_PROGRESS", default=True), default=True
+        _get("METRICS_IN_PROGRESS", "OBSERVE_KIT_METRICS_IN_PROGRESS", default=True),
+        default=True,
+        name="METRICS_IN_PROGRESS",
     )
 
     extra_drop_headers = _as_frozenset_lower(_get("EXTRA_DROP_HEADERS", default=None))
@@ -461,18 +473,21 @@ def _as_bool(value: object) -> bool:
     return str(value).lower() != "false"
 
 
-_STRICT_TRUE_VALUES = frozenset({"true", "1", "yes", "y", "on", "t"})
-_STRICT_FALSE_VALUES = frozenset({"false", "0", "no", "n", "off", "f"})
+_STRICT_TRUE_VALUES_ORDERED = ("true", "1", "yes", "y", "on", "t")
+_STRICT_FALSE_VALUES_ORDERED = ("false", "0", "no", "n", "off", "f")
+_STRICT_TRUE_VALUES = frozenset(_STRICT_TRUE_VALUES_ORDERED)
+_STRICT_FALSE_VALUES = frozenset(_STRICT_FALSE_VALUES_ORDERED)
 
 
-def _as_strict_bool(value: object, default: bool) -> bool:
+def _as_strict_bool(value: object, default: bool, *, name: str) -> bool:
     """Parse a config value to bool using explicit truthy/falsy strings.
 
     Unlike :func:`_as_bool` (kept for legacy callers, treats any non-"false"
     string as ``True``), this function recognises only canonical truthy and
-    falsy strings and returns ``default`` for anything else. Use for flags
-    where ambiguity must fail safe / fail correct. ``None`` and an empty or
-    whitespace-only string mean "not set" and also return ``default``.
+    falsy strings. ``None`` and an empty or whitespace-only string mean "not
+    set" and return ``default``. Anything else raises
+    :class:`InvalidBooleanSettingError` naming ``name``, so a typo never
+    silently picks a default (or enables a trust flag).
     """
     if isinstance(value, bool):
         return value
@@ -485,4 +500,10 @@ def _as_strict_bool(value: object, default: bool) -> bool:
         return True
     if text in _STRICT_FALSE_VALUES:
         return False
-    return default
+    # The value is deliberately not echoed: it may be a mis-pasted secret.
+    raise InvalidBooleanSettingError(
+        f"observe_kit: OBSERVE_KIT[{name!r}] has an invalid value of type "
+        f"{type(value).__name__}; expected a boolean or one of "
+        f"{', '.join(_STRICT_TRUE_VALUES_ORDERED)} / {', '.join(_STRICT_FALSE_VALUES_ORDERED)} "
+        "(any case), or empty for the default."
+    )
