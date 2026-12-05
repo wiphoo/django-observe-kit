@@ -6,6 +6,8 @@ import os
 from typing import Any
 from unittest.mock import patch
 
+import pytest
+
 # ── Defaults ──────────────────────────────────────────────────────────────────
 
 
@@ -161,3 +163,42 @@ def test_enabled_false_bool(observe_kit_settings: Any) -> None:
 
         cfg = get_observe_kit_settings()
         assert cfg.enabled is False
+
+
+@pytest.mark.parametrize("blank", ["", " ", "\t", "  \n"])
+@pytest.mark.parametrize("via", ["env", "dict"])
+@pytest.mark.parametrize(
+    ("key", "attr", "default"),
+    [
+        ("METRICS_IN_PROGRESS", "metrics_in_progress", True),
+        ("VALIDATE_MIDDLEWARE_ORDER", "validate_middleware_order", True),
+        ("TRUST_INCOMING_TRACE_CONTEXT", "trust_incoming_trace_context", False),
+        ("TENANT_HEADER_TRUSTED", "tenant_header_trusted", False),
+    ],
+)
+def test_blank_boolean_uses_default(
+    monkeypatch: pytest.MonkeyPatch, blank: str, via: str, key: str, attr: str, default: bool
+) -> None:
+    """An empty or whitespace-only value means "not set", from the env or the dict."""
+    from django.test import override_settings
+
+    from observe_kit.settings import get_observe_kit_settings
+
+    config: dict[str, Any] = {}
+    if via == "env":
+        monkeypatch.setenv(f"OBSERVE_KIT_{key}", blank)
+    else:
+        config[key] = blank
+    with override_settings(OBSERVE_KIT=config):
+        assert getattr(get_observe_kit_settings(), attr) is default
+
+
+def test_blank_dict_key_wins_over_env(monkeypatch: pytest.MonkeyPatch) -> None:
+    """A blank key present in the dict is not overridden by the env var (documented)."""
+    from django.test import override_settings
+
+    from observe_kit.settings import get_observe_kit_settings
+
+    monkeypatch.setenv("OBSERVE_KIT_METRICS_IN_PROGRESS", "false")
+    with override_settings(OBSERVE_KIT={"METRICS_IN_PROGRESS": ""}):
+        assert get_observe_kit_settings().metrics_in_progress is True
