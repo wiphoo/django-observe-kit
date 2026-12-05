@@ -245,6 +245,11 @@ class ObserveKitSettings:
     subdomain are unaffected.
     """
 
+    metrics_in_progress: bool = True
+    """Track the ``http_requests_in_progress`` gauge in ``PrometheusRequestMiddleware``.
+    Default ``True``; one unlabelled series. Set ``False`` to emit no such series.
+    """
+
     @property
     def effective_pii_levels(self) -> Dict[str, str]:
         """Per-sink PII levels, expanding the global level when pii_levels is None."""
@@ -364,6 +369,10 @@ def get_observe_kit_settings() -> ObserveKitSettings:
     )
     tenant_header_trusted = _as_strict_bool(raw_tenant_header, default=False)
 
+    metrics_in_progress = _as_strict_bool(
+        _get("METRICS_IN_PROGRESS", "OBSERVE_KIT_METRICS_IN_PROGRESS", default=True), default=True
+    )
+
     extra_drop_headers = _as_frozenset_lower(_get("EXTRA_DROP_HEADERS", default=None))
     extra_mask_fields = _as_frozenset_lower(_get("EXTRA_MASK_FIELDS", default=None))
     extra_hash_fields = _as_frozenset_lower(_get("EXTRA_HASH_FIELDS", default=None))
@@ -406,6 +415,7 @@ def get_observe_kit_settings() -> ObserveKitSettings:
         validate_middleware_order=validate_middleware_order,
         metrics_max_label_cardinality=metrics_max_label_cardinality,
         tenant_header_trusted=tenant_header_trusted,
+        metrics_in_progress=metrics_in_progress,
     )
 
 

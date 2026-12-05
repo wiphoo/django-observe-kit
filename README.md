@@ -35,7 +35,7 @@ Read all [known limitations](https://github.com/wiphoo/django-observe-kit/blob/m
 
 - **Request context and logging:** JSON logs with request fields, including a `request_complete` event.
 - **Tracing:** OpenTelemetry traces and log export over OTLP/HTTP, and an `X-Trace-Id` response header. Incoming trace headers are ignored unless `TRUST_INCOMING_TRACE_CONTEXT` is on.
-- **Metrics:** Prometheus request, latency and database metrics on `/metrics`.
+- **Metrics:** Prometheus request, in-flight request, latency and database metrics on `/metrics`.
 - **Sentry:** error and transaction scrubbing at a configurable PII level. Sentry metrics and logs are disabled because they would bypass it.
 - **DRF, audit log and Wagtail:** optional integrations.
 
