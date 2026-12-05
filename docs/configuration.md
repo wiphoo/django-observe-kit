@@ -113,7 +113,7 @@ OBSERVE_KIT = {
 - Request context, timing and DB tracking still run for excluded requests; only the log line, span and metrics are skipped.
 - A path excluded from metrics is not counted in `http_requests_in_progress` either. Unresolved-route classification (`CLASSIFY_UNRESOLVED_ROUTES`) is skipped only for a path excluded from all three signals; if any signal still emits, it keeps its `route` label.
 - Sentry error capture and transactions, and `audit()`, are not affected by these settings.
-- An invalid entry (not a string, not starting with `/` or `re:`, an exact entry containing `?`, `#` or leading/trailing whitespace since it can never match `request.path`, bad regex) is reported by `manage.py check` as `observe_kit.E006`, and the logging, tracing and metrics middleware raise `ImproperlyConfigured` when loaded. Other components are not affected.
+- An invalid entry (not a string, not starting with `/` or `re:`, bad regex) is reported by `manage.py check` as `observe_kit.E006`, and the logging, tracing and metrics middleware raise `ImproperlyConfigured` when loaded. Other components are not affected.
 
 ### Metrics endpoint access control
 

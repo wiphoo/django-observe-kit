@@ -86,8 +86,8 @@ def check_exclude_paths(app_configs: Any, **kwargs: Any) -> List[CheckMessage]:
         Error(
             error,
             hint=(
-                "Use '/exact/path' entries (no '?', '#' or edge whitespace; request.path has no "
-                "query string) or 're:<regex>' (matched with fullmatch)."
+                "Use '/exact/path' entries (matched against the percent-decoded request.path) "
+                "or 're:<regex>' (matched with fullmatch)."
             ),
             id="observe_kit.E006",
         )

@@ -43,6 +43,14 @@ def test_validate_entries_reports_bad_entries(bad: Any) -> None:
     assert repr(bad) in errors[0]
 
 
+@pytest.mark.parametrize(
+    ("raw", "decoded"), [("/a%3Fb", "/a?b"), ("/a%23b", "/a#b"), ("/a%20", "/a ")]
+)
+def test_exact_entry_matches_percent_decoded_path(raw: str, decoded: str) -> None:
+    assert RequestFactory().get(raw).path == decoded
+    assert compile_matcher([decoded], setting="S").matches(RequestFactory().get(raw).path)
+
+
 def test_validate_entries_accepts_valid() -> None:
     assert validate_entries(["/a", "re:/b/.*"], setting="S") == []
 
@@ -62,14 +70,18 @@ def test_matcher_for_signal_adds_shared_and_per_signal() -> None:
 
 
 @pytest.mark.parametrize(
-    "bad", ["/healthz?probe=1", "/healthz#x", "/healthz ", "/healthz\n", "/a?", "/#"]
-)
-def test_exact_entry_that_can_never_match_is_rejected(bad: str) -> None:
-    assert len(validate_entries([bad], setting="S")) == 1
-
-
-@pytest.mark.parametrize(
-    "ok", ["/a b", "/a%20b", "re:/a\\?x", "re:/healthz#?", "re:/a ", "/a{1,3}"]
+    "ok",
+    [
+        "/a b",
+        "/a%20b",
+        "re:/a\\?x",
+        "re:/healthz#?",
+        "re:/a ",
+        "/a{1,3}",
+        "/healthz?x",
+        "/a#",
+        "/healthz ",
+    ],
 )
 def test_legitimate_entries_still_accepted(ok: str) -> None:
     assert validate_entries([ok], setting="S") == []
