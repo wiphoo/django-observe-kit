@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import os
 from typing import Optional
-from urllib.parse import urlsplit
+from urllib.parse import unquote, urlsplit
 
 ROUTE_STATIC = "static"
 ROUTE_UNMATCHED = "unmatched"
@@ -17,7 +17,7 @@ ROUTE_LABELS = frozenset({ROUTE_STATIC, ROUTE_UNMATCHED, ROUTE_UNKNOWN})
 
 _SETTING = "CLASSIFY_UNRESOLVED_ROUTES"
 _TRUE = frozenset({"true", "1", "yes", "y", "on", "t"})
-_FALSE = frozenset({"false", "0", "no", "n", "off", "f", ""})
+_FALSE = frozenset({"false", "0", "no", "n", "off", "f"})
 
 
 class RouteClassificationError(ValueError):
@@ -40,7 +40,8 @@ def get_classify_unresolved_routes() -> bool:
     raw: object = (
         config[_SETTING] if _SETTING in config else os.environ.get(f"OBSERVE_KIT_{_SETTING}")
     )
-    if raw is None:
+    if raw is None or (isinstance(raw, str) and not raw.strip()):
+        # Empty means unset (e.g. a templated env var), not "off".
         return True
     if isinstance(raw, bool):
         return raw
@@ -62,7 +63,8 @@ def static_path_prefix(static_url: object) -> Optional[str]:
     """
     if not isinstance(static_url, str) or not static_url:
         return None
-    path = urlsplit(static_url).path
+    # request.path is percent-decoded, so decode the (settings-derived) prefix too.
+    path = unquote(urlsplit(static_url).path)
     if path.strip("/") == "":
         return None
     return "/" + path.strip("/") + "/"

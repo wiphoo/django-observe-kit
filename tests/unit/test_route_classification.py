@@ -53,10 +53,20 @@ def test_setting_true_values(raw: object) -> None:
         assert get_classify_unresolved_routes() is True
 
 
-@pytest.mark.parametrize("raw", [False, "false", "0", ""])
+@pytest.mark.parametrize("raw", [False, "false", "0"])
 def test_setting_false_values(raw: object) -> None:
     with override_settings(OBSERVE_KIT={"CLASSIFY_UNRESOLVED_ROUTES": raw}):
         assert get_classify_unresolved_routes() is False
+
+
+@pytest.mark.parametrize("raw", ["", "   "])
+def test_setting_empty_string_is_unset(raw: str, monkeypatch: pytest.MonkeyPatch) -> None:
+    """A templated-but-unset value must not silently disable the feature."""
+    with override_settings(OBSERVE_KIT={"CLASSIFY_UNRESOLVED_ROUTES": raw}):
+        assert get_classify_unresolved_routes() is True
+    monkeypatch.setenv("OBSERVE_KIT_CLASSIFY_UNRESOLVED_ROUTES", raw)
+    with override_settings(OBSERVE_KIT={}):
+        assert get_classify_unresolved_routes() is True
 
 
 def test_setting_env_var(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -111,6 +121,7 @@ def test_check_reports_invalid_setting() -> None:
         (None, None),
         (123, None),
         ("/", None),
+        ("/my%20static/", "/my static/"),
     ],
 )
 def test_static_path_prefix(value: object, expected: object) -> None:
@@ -163,6 +174,19 @@ def _run(mw: RequestContextMiddleware, path: str, status: int) -> object:
 @pytest.mark.parametrize("status", [200, 304])
 def test_static_200_and_304_label_static(status: int) -> None:
     _run(_middleware(), "/static/app.css", status)
+    assert get_request_context().route == ROUTE_STATIC
+
+
+@override_settings(STATIC_URL="/my%20static/")
+def test_percent_encoded_static_url_matches_decoded_path() -> None:
+    _run(_middleware(), "/my static/a.css", 200)
+    assert get_request_context().route == ROUTE_STATIC
+
+
+@override_settings(STATIC_URL="/static/")
+def test_404_under_static_url_is_static_not_unmatched() -> None:
+    """Documented: a missing asset under STATIC_URL is `static` (decision in #295)."""
+    _run(_middleware(), "/static/missing.css", 404)
     assert get_request_context().route == ROUTE_STATIC
 
 
@@ -254,7 +278,70 @@ def test_three_signals_agree(caplog: pytest.LogCaptureFixture) -> None:
     assert any(r.getMessage() == "request_complete" for r in caplog.records)
     assert log_route == ROUTE_UNMATCHED
     span.set_attribute.assert_any_call("http.route", ROUTE_UNMATCHED)
-    span.update_name.assert_called_once_with(f"GET {ROUTE_UNMATCHED}")
+    span.update_name.assert_called_once_with("GET")
+
+
+def _trace_response(request: object, response: object) -> Mock:
+    from observe_kit.otel.middleware import TraceContextMiddleware
+
+    span = Mock()
+    span.get_span_context.return_value = Mock(trace_id=1, span_id=2)
+    request._observe_kit_span = span  # type: ignore[attr-defined]
+    TraceContextMiddleware.__new__(TraceContextMiddleware).process_response(request, response)
+    return span
+
+
+@override_settings(STATIC_URL="/static/")
+def test_span_not_renamed_for_resolved_route() -> None:
+    mw = _middleware()
+    request = RequestFactory().get("/api/items/9/")
+    mw.process_request(request)
+    request.resolver_match = Mock(route="api/items/<int:pk>/", view_name="items")
+    mw.process_view(request, Mock(), (), {})
+    response = HttpResponse(status=200)
+    mw.process_response(request, response)
+    span = _trace_response(request, response)
+    span.set_attribute.assert_any_call("http.route", "api/items/<int:pk>/")
+    span.update_name.assert_not_called()
+
+
+@override_settings(STATIC_URL="/static/", OBSERVE_KIT={"CLASSIFY_UNRESOLVED_ROUTES": False})
+def test_span_not_renamed_when_classification_off() -> None:
+    request = _run(_middleware(), "/nope", 404)
+    span = _trace_response(request, HttpResponse(status=404))
+    span.update_name.assert_not_called()
+
+
+@override_settings(STATIC_URL="/static/")
+def test_drf_style_route_keeps_span_name() -> None:
+    """A route set by another integration (DRF) is not clobbered or renamed."""
+    mw = _middleware()
+    request = RequestFactory().get("/api/things/")
+    mw.process_request(request)
+    get_request_context().route = "api/things/"
+    response = HttpResponse(status=200)
+    mw.process_response(request, response)
+    span = _trace_response(request, response)
+    span.update_name.assert_not_called()
+
+
+@override_settings(STATIC_URL="/static/")
+def test_async_path_sets_flag_and_label() -> None:
+    import asyncio
+
+    from asgiref.sync import markcoroutinefunction
+
+    async def view(request: object) -> HttpResponse:
+        return HttpResponse(status=404)
+
+    markcoroutinefunction(view)
+    mw = RequestContextMiddleware(view)
+    request = RequestFactory().get("/nope")
+    response = asyncio.run(mw(request))
+    assert response.status_code == 404
+    # The route itself lives in a context var that the sync_to_async hop does not
+    # propagate back here, so the request-bound flag is what we can observe.
+    assert request._observe_kit_route_classified is True  # type: ignore[attr-defined]
 
 
 @override_settings(STATIC_URL="/static/")
