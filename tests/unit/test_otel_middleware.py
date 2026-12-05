@@ -40,6 +40,7 @@ def test_trace_context_middleware_init(mock_get_response: Mock) -> None:
     assert middleware.namer is not None
 
 
+@pytest.mark.usefixtures("recording_tracer")
 def test_process_request_creates_span(
     request_factory: RequestFactory, mock_get_response: Mock, reset_context: None
 ) -> None:
