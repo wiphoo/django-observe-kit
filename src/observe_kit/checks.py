@@ -8,10 +8,11 @@ Allocated ids (each must stay unique; they are allocated out of file order):
 - E004: invalid metrics buckets
 - E005: invalid ``CLASSIFY_UNRESOLVED_ROUTES``
 - E006: invalid ``EXCLUDE_PATHS`` entry
+- E007: unrecognised boolean setting
 - W001: token mode without a token
 - W002: multiprocess directory missing or not writable
 
-Next free: E007, W003.
+Next free: E008, W003.
 """
 
 from __future__ import annotations
