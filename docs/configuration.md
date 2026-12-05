@@ -110,6 +110,7 @@ OBSERVE_KIT = {
 - Env vars are comma-separated, so a regex containing a comma (`{1,3}`) must go in the `OBSERVE_KIT` dict.
 - **Tracing:** an excluded request gets no span, no `X-Trace-Id` response header and no `trace_id`/`span_id` on the request context, and an incoming `traceparent` is ignored.
 - Request context, timing and DB tracking still run for excluded requests; only the log line, span and metrics are skipped.
+- A path excluded from metrics is not counted in `http_requests_in_progress` either. Unresolved-route classification (`CLASSIFY_UNRESOLVED_ROUTES`) is skipped only for a path excluded from all three signals; if any signal still emits, it keeps its `route` label.
 - Sentry error capture and transactions, and `audit()`, are not affected by these settings.
 - An invalid entry (not a string, not starting with `/` or `re:`, bad regex) is reported by `manage.py check` as `observe_kit.E006`, and the logging, tracing and metrics middleware raise `ImproperlyConfigured` when loaded. Other components are not affected.
 

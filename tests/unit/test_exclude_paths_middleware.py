@@ -166,3 +166,101 @@ def test_excluded_path_adds_no_http_requests_total_series() -> None:
         assert count() == before
         mw.process_response(rf.get("/other/"), HttpResponse())
         assert count() == (before or 0) + 1
+
+
+# --- signal state of excluded requests (#297 gauge, #295 classification) ---------------------
+
+
+def _gauge() -> float:
+    from prometheus_client import REGISTRY
+
+    value = REGISTRY.get_sample_value("http_requests_in_progress")
+    assert value is not None
+    return value
+
+
+def _inflight_during(path: str, **cfg: Any) -> float:
+    """Gauge value observed from inside the view while ``path`` is being handled."""
+    seen: list[float] = []
+
+    def view(request: HttpRequest) -> HttpResponse:
+        seen.append(_gauge())
+        return HttpResponse(status=200)
+
+    with override_settings(OBSERVE_KIT=cfg):
+        chain = PrometheusRequestMiddleware(view)
+        before = _gauge()
+        chain(rf.get(path))
+        assert _gauge() == before  # always released
+    return seen[0] - before
+
+
+def test_excluded_path_does_not_move_in_progress_gauge() -> None:
+    assert _inflight_during("/healthz", EXCLUDE_PATHS=["/healthz"]) == 0
+    assert _inflight_during("/healthz", EXCLUDE_PATHS_METRICS=["/healthz"]) == 0
+
+
+def test_non_excluded_path_still_increments_gauge() -> None:
+    assert _inflight_during("/other", EXCLUDE_PATHS=["/healthz"]) == 1
+
+
+def test_excluded_path_does_not_move_gauge_async() -> None:
+    import asyncio
+
+    from asgiref.sync import markcoroutinefunction
+    from django.test import AsyncRequestFactory
+
+    seen: list[float] = []
+
+    async def view(request: HttpRequest) -> HttpResponse:
+        seen.append(_gauge())
+        return HttpResponse(status=200)
+
+    markcoroutinefunction(view)
+
+    async def go(path: str) -> float:
+        before = _gauge()
+        await PrometheusRequestMiddleware(view)(AsyncRequestFactory().get(path))  # type: ignore[misc]
+        assert _gauge() == before
+        return seen[-1] - before
+
+    with override_settings(OBSERVE_KIT={"EXCLUDE_PATHS": ["/healthz"]}):
+        assert asyncio.run(go("/healthz")) == 0
+        assert asyncio.run(go("/other")) == 1
+
+
+def _classified(path: str, **cfg: Any) -> Tuple[HttpRequest, Any]:
+    from observe_kit.context import get_request_context
+
+    def view(request: HttpRequest) -> HttpResponse:
+        return HttpResponse(status=404)
+
+    with override_settings(OBSERVE_KIT=cfg):
+        request = rf.get(path)
+        RequestContextMiddleware(view)(request)
+        return request, get_request_context()
+
+
+def test_excluded_path_gets_no_route_classification() -> None:
+    request, ctx = _classified("/healthz", EXCLUDE_PATHS=["/healthz"])
+    assert ctx.path == "/healthz"  # context still populated for downstream middleware
+    assert ctx.status == 404
+    assert ctx.route is None
+    assert not hasattr(request, "_observe_kit_route_classified")
+
+
+def test_non_excluded_unresolved_path_is_still_classified() -> None:
+    request, ctx = _classified("/nope", EXCLUDE_PATHS=["/healthz"])
+    assert ctx.route == "unmatched"
+    assert request._observe_kit_route_classified is True  # type: ignore[attr-defined]
+
+
+def test_classification_kept_when_only_some_signals_exclude_the_path() -> None:
+    # Logs and metrics still consume the route label when only tracing skips the path.
+    _, ctx = _classified("/healthz", EXCLUDE_PATHS_TRACING=["/healthz"])
+    assert ctx.route == "unmatched"
+
+
+def test_invalid_entries_do_not_break_request_context_middleware() -> None:
+    _, ctx = _classified("/x", EXCLUDE_PATHS=["no-slash"])
+    assert ctx.route == "unmatched"
