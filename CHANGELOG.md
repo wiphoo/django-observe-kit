@@ -7,6 +7,8 @@ All notable changes to this project will be documented in this file.
 ### Changed
 
 - CI now also runs the unit tests on Python 3.13.
+- Package metadata now lists Python 3.13.
+- The `init_sentry()` docstring now says that `before_send` output is not scrubbed when the Sentry PII level is `NONE`, as described in the [PII guide](https://github.com/wiphoo/django-observe-kit/blob/main/docs/pii.md).
 
 ## [0.2.0] - 2026-12-05
 
