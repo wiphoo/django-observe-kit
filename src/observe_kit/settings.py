@@ -461,7 +461,7 @@ def _as_bool(value: object) -> bool:
 
 
 _STRICT_TRUE_VALUES = frozenset({"true", "1", "yes", "y", "on", "t"})
-_STRICT_FALSE_VALUES = frozenset({"false", "0", "no", "n", "off", "f", ""})
+_STRICT_FALSE_VALUES = frozenset({"false", "0", "no", "n", "off", "f"})
 
 
 def _as_strict_bool(value: object, default: bool) -> bool:
@@ -470,13 +470,16 @@ def _as_strict_bool(value: object, default: bool) -> bool:
     Unlike :func:`_as_bool` (kept for legacy callers, treats any non-"false"
     string as ``True``), this function recognises only canonical truthy and
     falsy strings and returns ``default`` for anything else. Use for flags
-    where ambiguity must fail safe / fail correct.
+    where ambiguity must fail safe / fail correct. ``None`` and an empty or
+    whitespace-only string mean "not set" and also return ``default``.
     """
     if isinstance(value, bool):
         return value
     if value is None:
         return default
     text = str(value).strip().lower()
+    if not text:
+        return default
     if text in _STRICT_TRUE_VALUES:
         return True
     if text in _STRICT_FALSE_VALUES:

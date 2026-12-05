@@ -318,6 +318,7 @@ def test_default_path_emits_fresh_x_trace_id_header(rf: RequestFactory, get_resp
         ("0", False),
         ("no", False),
         ("off", False),
+        # Empty means "not set": the default, which is False for this flag.
         ("", False),
         # Unrecognized strings fall back to the secure default (False).
         ("garbage", False),

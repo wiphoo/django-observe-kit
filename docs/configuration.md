@@ -129,7 +129,7 @@ Recommended for production: configure `"token"` mode and pass the token to your 
 
 | Key | Type | Default | Env var | Notes |
 |---|---|---|---|---|
-| `METRICS_IN_PROGRESS` | `bool` | `True` | `OBSERVE_KIT_METRICS_IN_PROGRESS` | Emit `http_requests_in_progress`. Set `False` to emit no such series. |
+| `METRICS_IN_PROGRESS` | `bool` | `True` | `OBSERVE_KIT_METRICS_IN_PROGRESS` | Emit `http_requests_in_progress`. Set `False` to emit no such series. An empty or whitespace-only value counts as unset and keeps the default `True`. |
 
 `http_requests_in_progress` is a gauge with no labels (one series): the number of requests being handled, as a saturation signal. It is on by default.
 
