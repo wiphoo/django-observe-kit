@@ -42,6 +42,7 @@ A pending publisher does not reserve the name; the first upload claims it. If ei
 ## Prepare
 
 - [ ] Through a pull request: set `version` in `pyproject.toml`, run `uv lock`, and move the `[Unreleased]` entries in `CHANGELOG.md` under `## [X.Y.Z] - YYYY-MM-DD` with the actual release date.
+- [ ] In the same pull request, update the supported-versions table in [`SECURITY.md`](../SECURITY.md): when the minor version changes, mark the new `X.Y.x` as supported and the older ones as not supported.
 - [ ] CI is green on the merged `main` commit.
 - [ ] Optional dry run: run "Publish to PyPI" manually on `main`.
 
