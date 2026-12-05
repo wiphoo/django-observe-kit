@@ -9,7 +9,7 @@ from unittest.mock import patch
 
 import pytest
 from asgiref.sync import iscoroutinefunction, markcoroutinefunction
-from django.core.exceptions import PermissionDenied
+from django.core.exceptions import ImproperlyConfigured, PermissionDenied
 from django.core.handlers.exception import convert_exception_to_response
 from django.http import HttpRequest, HttpResponse
 from django.test import RequestFactory, override_settings
@@ -61,7 +61,6 @@ def test_gauge_uses_livesum_for_multiprocess() -> None:
         ({"METRICS_IN_PROGRESS": "off"}, None, False),
         ({}, "off", False),
         ({}, "on", True),
-        ({}, "garbage", True),
     ],
 )
 def test_setting_resolution(
@@ -72,6 +71,13 @@ def test_setting_resolution(
         monkeypatch.setenv("OBSERVE_KIT_METRICS_IN_PROGRESS", env)
     with override_settings(OBSERVE_KIT=config):
         assert get_observe_kit_settings().metrics_in_progress is expected
+
+
+def test_garbage_value_raises(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("OBSERVE_KIT_METRICS_IN_PROGRESS", "garbage")
+    with override_settings(OBSERVE_KIT={}):
+        with pytest.raises(ImproperlyConfigured, match="METRICS_IN_PROGRESS"):
+            get_observe_kit_settings()
 
 
 def test_dataclass_default_is_on() -> None:

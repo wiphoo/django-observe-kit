@@ -257,3 +257,14 @@ def test_ready_silent_when_multiprocess_dir_set(
     with caplog.at_level("WARNING", logger="observe_kit.apps"):
         _run_ready(_make_cfg())
     assert not [r for r in caplog.records if "WEB_CONCURRENCY" in r.getMessage()]
+
+
+def test_ready_raises_on_invalid_boolean_setting() -> None:
+    from django.core.exceptions import ImproperlyConfigured
+    from django.test import override_settings
+
+    from observe_kit.apps import ObserveKitConfig
+
+    with override_settings(OBSERVE_KIT={"METRICS_IN_PROGRESS": "ture"}):
+        with pytest.raises(ImproperlyConfigured, match="METRICS_IN_PROGRESS"):
+            ObserveKitConfig.create("observe_kit").ready()
