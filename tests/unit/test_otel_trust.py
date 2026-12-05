@@ -322,9 +322,6 @@ def test_default_path_emits_fresh_x_trace_id_header(rf: RequestFactory, get_resp
         ("off", False),
         # Empty means "not set": the default, which is False for this flag.
         ("", False),
-        # Unrecognized strings fall back to the secure default (False).
-        ("garbage", False),
-        ("maybe", False),
     ],
 )
 def test_strict_bool_env_parsing(
@@ -334,3 +331,13 @@ def test_strict_bool_env_parsing(
     with override_settings(OBSERVE_KIT={}):
         cfg = get_observe_kit_settings()
     assert cfg.trust_incoming_trace_context is expected
+
+
+@pytest.mark.parametrize("env_value", ["garbage", "maybe", "ture"])
+def test_strict_bool_env_garbage_raises(monkeypatch: pytest.MonkeyPatch, env_value: str) -> None:
+    from django.core.exceptions import ImproperlyConfigured
+
+    monkeypatch.setenv("OBSERVE_KIT_TRUST_INCOMING_TRACE_CONTEXT", env_value)
+    with override_settings(OBSERVE_KIT={}):
+        with pytest.raises(ImproperlyConfigured, match="TRUST_INCOMING_TRACE_CONTEXT"):
+            get_observe_kit_settings()

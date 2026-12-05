@@ -1,4 +1,19 @@
-"""Django system checks for observe_kit settings (run by ``manage.py check``)."""
+"""Django system checks for observe_kit settings (run by ``manage.py check``).
+
+Allocated ids (each must stay unique; they are allocated out of file order):
+
+- E001: invalid ``METRICS_AUTH``
+- E002: multiprocess storage import order
+- E003: ``PROMETHEUS_MULTIPROC_DIR`` is empty
+- E004: invalid metrics buckets
+- E005: invalid ``CLASSIFY_UNRESOLVED_ROUTES``
+- E006: invalid ``EXCLUDE_PATHS`` entry
+- E007: unrecognised boolean setting
+- W001: token mode without a token
+- W002: multiprocess directory missing or not writable
+
+Next free: E008, W003.
+"""
 
 from __future__ import annotations
 
@@ -12,10 +27,12 @@ from django.core.exceptions import ImproperlyConfigured
 @register()  # type: ignore[untyped-decorator]
 def check_metrics_auth(app_configs: Any, **kwargs: Any) -> List[CheckMessage]:
     """Report an invalid ``METRICS_AUTH`` and a token mode without a token."""
-    from observe_kit.settings import get_observe_kit_settings
+    from observe_kit.settings import InvalidBooleanSettingError, get_observe_kit_settings
 
     try:
         cfg = get_observe_kit_settings()
+    except InvalidBooleanSettingError:
+        return []  # reported by observe_kit.E007
     except ImproperlyConfigured as exc:
         return [
             Error(
@@ -67,6 +84,20 @@ def check_route_classification(app_configs: Any, **kwargs: Any) -> List[CheckMes
 
 
 @register()  # type: ignore[untyped-decorator]
+def check_boolean_settings(app_configs: Any, **kwargs: Any) -> List[CheckMessage]:
+    """Report an unrecognised boolean setting (``observe_kit.E007``)."""
+    from observe_kit.settings import InvalidBooleanSettingError, get_observe_kit_settings
+
+    try:
+        get_observe_kit_settings()
+    except InvalidBooleanSettingError as exc:
+        return [Error(str(exc), hint="Use true or false.", id="observe_kit.E007")]
+    except ImproperlyConfigured:
+        pass  # reported by another check (for example observe_kit.E001)
+    return []
+
+
+@register()  # type: ignore[untyped-decorator]
 def check_exclude_paths(app_configs: Any, **kwargs: Any) -> List[CheckMessage]:
     """Report invalid ``EXCLUDE_PATHS*`` entries (``observe_kit.E006``)."""
     from observe_kit.paths import validate_entries
@@ -75,7 +106,7 @@ def check_exclude_paths(app_configs: Any, **kwargs: Any) -> List[CheckMessage]:
     try:
         cfg = get_observe_kit_settings()
     except ImproperlyConfigured:
-        return []  # reported by observe_kit.E001
+        return []  # reported by observe_kit.E001 or observe_kit.E007
     settings = {
         "EXCLUDE_PATHS": cfg.exclude_paths,
         "EXCLUDE_PATHS_LOGGING": cfg.exclude_paths_logging,

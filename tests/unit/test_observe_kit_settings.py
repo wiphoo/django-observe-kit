@@ -193,6 +193,14 @@ def test_blank_boolean_uses_default(
         assert getattr(get_observe_kit_settings(), attr) is default
 
 
+_BOOL_KEYS = [
+    ("METRICS_IN_PROGRESS", "metrics_in_progress"),
+    ("VALIDATE_MIDDLEWARE_ORDER", "validate_middleware_order"),
+    ("TRUST_INCOMING_TRACE_CONTEXT", "trust_incoming_trace_context"),
+    ("TENANT_HEADER_TRUSTED", "tenant_header_trusted"),
+]
+
+
 def test_blank_dict_key_wins_over_env(monkeypatch: pytest.MonkeyPatch) -> None:
     """A blank key present in the dict is not overridden by the env var (documented)."""
     from django.test import override_settings
@@ -202,3 +210,54 @@ def test_blank_dict_key_wins_over_env(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("OBSERVE_KIT_METRICS_IN_PROGRESS", "false")
     with override_settings(OBSERVE_KIT={"METRICS_IN_PROGRESS": ""}):
         assert get_observe_kit_settings().metrics_in_progress is True
+
+
+@pytest.mark.parametrize("bad", ["ture", "maybe", 2, [], "2", 1.0, 0.0, "1.0", "s3cr3t-token"])
+@pytest.mark.parametrize("via", ["env", "dict"])
+@pytest.mark.parametrize(("key", "attr"), _BOOL_KEYS)
+def test_invalid_boolean_raises_with_setting_name(
+    monkeypatch: pytest.MonkeyPatch, bad: Any, via: str, key: str, attr: str
+) -> None:
+    """The message names the setting and the type, never the raw value."""
+    from django.test import override_settings
+
+    from observe_kit.settings import InvalidBooleanSettingError, get_observe_kit_settings
+
+    if via == "env":
+        if not isinstance(bad, str):
+            pytest.skip("environment values are always strings")
+        monkeypatch.setenv(f"OBSERVE_KIT_{key}", bad)
+        config: dict[str, Any] = {}
+    else:
+        config = {key: bad}
+    with override_settings(OBSERVE_KIT=config):
+        with pytest.raises(InvalidBooleanSettingError, match=key) as excinfo:
+            get_observe_kit_settings()
+    message = str(excinfo.value)
+    assert type(bad).__name__ in message
+    assert "true, 1, yes, y, on, t" in message
+    assert str(bad) not in message.replace(key, "").replace("true, 1, yes, y, on, t", "")
+
+
+@pytest.mark.parametrize(
+    ("raw", "expected"),
+    [
+        ("TRUE", True),
+        (" on ", True),
+        ("t", True),
+        (1, True),
+        ("0", False),
+        (" Off\t", False),
+        ("f", False),
+        (0, False),
+        (False, False),
+    ],
+)
+@pytest.mark.parametrize(("key", "attr"), _BOOL_KEYS)
+def test_valid_boolean_spellings_still_parse(key: str, attr: str, raw: Any, expected: bool) -> None:
+    from django.test import override_settings
+
+    from observe_kit.settings import get_observe_kit_settings
+
+    with override_settings(OBSERVE_KIT={key: raw}):
+        assert getattr(get_observe_kit_settings(), attr) is expected
