@@ -57,6 +57,13 @@ def _traced(request: HttpRequest) -> bool:
     return hasattr(request, "_observe_kit_span")
 
 
+def test_path_over_regex_limit_is_not_excluded_by_a_regex() -> None:
+    _, log, metrics = _run("/" + "a" * 100, EXCLUDE_PATHS=["re:/a+"])
+    assert not _logged(log) and metrics.call_count == 0
+    _, log, metrics = _run("/" + "a" * 600, EXCLUDE_PATHS=["re:/a+"])
+    assert _logged(log) and metrics.call_count == 1
+
+
 # --- per-middleware -------------------------------------------------------------------------
 
 
@@ -260,6 +267,50 @@ def test_classification_kept_when_only_some_signals_exclude_the_path() -> None:
     # Logs and metrics still consume the route label when only tracing skips the path.
     _, ctx = _classified("/healthz", EXCLUDE_PATHS_TRACING=["/healthz"])
     assert ctx.route == "unmatched"
+
+
+_LONG = "/" + "a" * 600  # over MAX_REGEX_PATH_LENGTH
+_REGEX = "re:/a+"
+
+
+@pytest.mark.parametrize(
+    ("cfg", "logged", "traced", "counted", "classified"),
+    [
+        # exact entry for one signal only: just that signal skips the long path
+        (
+            {"EXCLUDE_PATHS_LOGGING": [_LONG], "EXCLUDE_PATHS_TRACING": [_REGEX]},
+            False,
+            True,
+            1,
+            True,
+        ),
+        (
+            {"EXCLUDE_PATHS_TRACING": [_LONG], "EXCLUDE_PATHS_METRICS": [_REGEX]},
+            True,
+            False,
+            1,
+            True,
+        ),
+        (
+            {"EXCLUDE_PATHS_METRICS": [_LONG], "EXCLUDE_PATHS_LOGGING": [_REGEX]},
+            True,
+            True,
+            0,
+            True,
+        ),
+        # regex only, in every signal: the long path is observed everywhere
+        ({"EXCLUDE_PATHS": [_REGEX]}, True, True, 1, True),
+        # exact entry shared by all signals still excludes everything, no classification
+        ({"EXCLUDE_PATHS": [_LONG, _REGEX]}, False, False, 0, False),
+    ],
+)
+def test_long_path_mixed_exact_and_regex_config_is_decided_per_signal(
+    cfg: Any, logged: bool, traced: bool, counted: int, classified: bool
+) -> None:
+    request, log, metrics = _run(_LONG, **cfg)
+    assert (_logged(log), _traced(request), metrics.call_count) == (logged, traced, counted)
+    _, ctx = _classified(_LONG, **cfg)
+    assert (ctx.route is not None) is classified
 
 
 def test_invalid_entries_do_not_break_request_context_middleware() -> None:

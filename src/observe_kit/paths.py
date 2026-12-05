@@ -5,6 +5,13 @@ prefixed ``re:`` is a regex applied with :func:`re.fullmatch`, so a pattern can 
 more than it spells out. ``request.path`` is percent-decoded (``/a%3Fb`` arrives as
 ``/a?b``, ``/a%20b`` as ``/a b``), so exact entries match the decoded form and may contain
 ``?``, ``#`` or spaces.
+
+A path longer than :data:`MAX_REGEX_PATH_LENGTH` characters is never tried against a regex
+entry (exact entries still apply), so it is observed even if a regex would exclude it. This
+only limits the cost of low-degree polynomial patterns; it does not protect against
+high-degree (``.*.*.*.*x``) or exponential patterns, and there is no timeout. Each request
+calls :meth:`PathMatcher.matches` several times (once per middleware), so a slow pattern's
+cost multiplies.
 """
 
 from __future__ import annotations
@@ -18,6 +25,12 @@ if TYPE_CHECKING:
     from .settings import ObserveKitSettings
 
 RE_PREFIX: Final = "re:"
+# Paths longer than this (decoded characters) are not tested against ``re:`` entries, so a
+# regex never excludes them (fail open: they are observed). This only caps LOW-degree
+# polynomial cost: ``.*.*.*x`` is fast at 512 characters but ``.*.*.*.*x`` takes seconds and
+# ``.*.*.*.*.*x`` does not finish, and exponential patterns such as ``(/?a+)+z`` stall on
+# about 26 characters. There is no timeout. Prefer exact entries or simple anchored patterns.
+MAX_REGEX_PATH_LENGTH: Final = 512
 
 
 class PathMatcher:
@@ -35,7 +48,9 @@ class PathMatcher:
         return bool(self._exact or self._regexes)
 
     def matches(self, path: str) -> bool:
-        return path in self._exact or any(rx.fullmatch(path) for rx in self._regexes)
+        return path in self._exact or (
+            len(path) <= MAX_REGEX_PATH_LENGTH and any(rx.fullmatch(path) for rx in self._regexes)
+        )
 
 
 def _entry_error(entry: object) -> str | None:
