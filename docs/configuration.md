@@ -104,15 +104,16 @@ OBSERVE_KIT = {
 }
 ```
 
-- An entry is an exact match on `request.path` and must start with `/`. An entry starting with `re:` is a regex matched with `re.fullmatch` (the whole path, so `re:/health` does not hide `/health/x`). Anchor patterns tightly: a broad regex hides real traffic. There are no globs and no trailing-slash normalisation: list `/healthz` and `/healthz/` if both are served.
+- An entry is an exact match on `request.path` and must start with `/`. An entry starting with `re:` is a regex matched with `re.fullmatch` (the whole path, so `re:/health` does not hide `/health/x`). Anchor patterns tightly: a broad regex hides real traffic, and exclusion applies whatever the status, so 404s and 5xx on an excluded path also vanish from logs, traces and metrics. There are no globs and no trailing-slash normalisation: list `/healthz` and `/healthz/` if both are served.
+- **Regex cost:** patterns run with `fullmatch` on the attacker-controlled `request.path` on every request, in up to three middleware. Prefer exact entries, and keep regexes simple and anchored with no nested quantifiers such as `re:(/?a+)+z`, which can stall a worker for seconds on a crafted path.
 - `request.path` is matched, without the query string but including any `SCRIPT_NAME` prefix.
 - `/metrics` is never excluded implicitly; list it if you want it out of a signal.
-- Env vars are comma-separated, so a regex containing a comma (`{1,3}`) must go in the `OBSERVE_KIT` dict.
+- Env vars are comma-separated, so a regex containing a comma (`{1,3}`) must be a list item in the `OBSERVE_KIT` dict; a bare string, in the env var or the dict, is split on commas.
 - **Tracing:** an excluded request gets no span, no `X-Trace-Id` response header and no `trace_id`/`span_id` on the request context, and an incoming `traceparent` is ignored.
 - Request context, timing and DB tracking still run for excluded requests; only the log line, span and metrics are skipped.
 - A path excluded from metrics is not counted in `http_requests_in_progress` either. Unresolved-route classification (`CLASSIFY_UNRESOLVED_ROUTES`) is skipped only for a path excluded from all three signals; if any signal still emits, it keeps its `route` label.
 - Sentry error capture and transactions, and `audit()`, are not affected by these settings.
-- An invalid entry (not a string, not starting with `/` or `re:`, bad regex) is reported by `manage.py check` as `observe_kit.E006`, and the logging, tracing and metrics middleware raise `ImproperlyConfigured` when loaded. Other components are not affected.
+- An invalid entry (not a string, not starting with `/` or `re:`, an exact entry containing `?`, `#` or leading/trailing whitespace since it can never match `request.path`, bad regex) is reported by `manage.py check` as `observe_kit.E006`, and the logging, tracing and metrics middleware raise `ImproperlyConfigured` when loaded. Other components are not affected.
 
 ### Metrics endpoint access control
 

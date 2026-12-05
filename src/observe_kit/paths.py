@@ -2,7 +2,9 @@
 
 A plain entry is an exact match on ``request.path`` and must start with ``/``. An entry
 prefixed ``re:`` is a regex applied with :func:`re.fullmatch`, so a pattern can never hide
-more than it spells out.
+more than it spells out. Exact entries containing ``?`` or ``#`` or with leading/trailing
+whitespace are rejected: they would silently never match. Inner spaces are allowed because
+``request.path`` is percent-decoded (``/a%20b`` arrives as ``/a b``).
 """
 
 from __future__ import annotations
@@ -50,6 +52,9 @@ def _entry_error(entry: object) -> str | None:
         return None
     if not entry.startswith("/"):
         return "must start with '/' (or use the 're:' prefix for a regex)"
+    # request.path never carries the query or fragment, and a stray edge space is a typo.
+    if "?" in entry or "#" in entry or entry != entry.strip():
+        return "can never match request.path (no '?', '#' or leading/trailing whitespace)"
     return None
 
 

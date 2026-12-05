@@ -66,7 +66,8 @@ class RequestContextMiddleware(MiddlewareMixin):
             self._excluded_by_all = [
                 matcher_for_signal(cfg, s) for s in ("logging", "tracing", "metrics")
             ]
-        except ImproperlyConfigured:  # reported by observe_kit.E006; those middleware raise
+        except ImproperlyConfigured as exc:  # also observe_kit.E006; the other middleware raise
+            logger.warning("%s; route classification is not skipped for excluded paths", exc)
             self._excluded_by_all = []
         self._static_prefix = static_path_prefix(getattr(django_settings, "STATIC_URL", None))
         # Pre-compute merged PII sets once so process_request skips set unions per request.

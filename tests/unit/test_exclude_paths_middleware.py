@@ -264,3 +264,48 @@ def test_classification_kept_when_only_some_signals_exclude_the_path() -> None:
 def test_invalid_entries_do_not_break_request_context_middleware() -> None:
     _, ctx = _classified("/x", EXCLUDE_PATHS=["no-slash"])
     assert ctx.route == "unmatched"
+
+
+def test_invalid_entries_are_logged_by_request_context_middleware(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    with caplog.at_level("WARNING", logger="observe_kit.context_middleware"):
+        _classified("/x", EXCLUDE_PATHS=["no-slash"])
+    assert any("EXCLUDE_PATHS" in r.getMessage() for r in caplog.records)
+
+
+# --- async chain (ASGI) -----------------------------------------------------------------------
+
+
+def _run_async(path: str, **cfg: Any) -> Tuple[HttpRequest, Mock]:
+    import asyncio
+
+    from asgiref.sync import markcoroutinefunction
+    from django.test import AsyncRequestFactory
+
+    async def view(request: HttpRequest) -> HttpResponse:
+        return HttpResponse(status=200)
+
+    markcoroutinefunction(view)
+
+    async def go() -> HttpRequest:
+        chain: Any = view
+        for mw in (RequestLoggingMiddleware, TraceContextMiddleware):
+            chain = mw(chain)
+        request = AsyncRequestFactory().get(path)
+        await chain(request)
+        return request
+
+    with override_settings(OBSERVE_KIT=cfg), patch("observe_kit.logging.middleware.logger") as log:
+        request = asyncio.run(go())
+    return request, log
+
+
+def test_async_excluded_path_gets_no_log_and_no_span() -> None:
+    request, log = _run_async("/healthz", EXCLUDE_PATHS=["/healthz"])
+    assert not _logged(log) and not _traced(request)
+
+
+def test_async_non_excluded_path_still_logged_and_traced() -> None:
+    request, log = _run_async("/other", EXCLUDE_PATHS=["/healthz"])
+    assert _logged(log) and _traced(request)

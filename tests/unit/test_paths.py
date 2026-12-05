@@ -59,3 +59,21 @@ def test_matcher_for_signal_adds_shared_and_per_signal() -> None:
     tracing_m = matcher_for_signal(cfg, "tracing")
     assert tracing_m.matches("/a") and not tracing_m.matches("/b")
     assert not matcher_for_signal(make_observe_kit_settings(), "metrics")
+
+
+@pytest.mark.parametrize(
+    "bad", ["/healthz?probe=1", "/healthz#x", "/healthz ", "/healthz\n", "/a?", "/#"]
+)
+def test_exact_entry_that_can_never_match_is_rejected(bad: str) -> None:
+    assert len(validate_entries([bad], setting="S")) == 1
+
+
+@pytest.mark.parametrize(
+    "ok", ["/a b", "/a%20b", "re:/a\\?x", "re:/healthz#?", "re:/a ", "/a{1,3}"]
+)
+def test_legitimate_entries_still_accepted(ok: str) -> None:
+    assert validate_entries([ok], setting="S") == []
+
+
+def test_inner_space_entry_matches_decoded_path() -> None:
+    assert compile_matcher(["/a b"], setting="S").matches("/a b")

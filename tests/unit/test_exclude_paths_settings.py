@@ -50,3 +50,10 @@ def test_bad_values_kept_raw_and_do_not_raise(
 ) -> None:
     with observe_kit_settings({"EXCLUDE_PATHS": raw}):
         assert get_observe_kit_settings().exclude_paths == expected
+
+
+def test_comma_regex_survives_only_as_list_item(observe_kit_settings: Any) -> None:
+    with observe_kit_settings({"EXCLUDE_PATHS": ["re:/a{1,3}"]}):
+        assert get_observe_kit_settings().exclude_paths == ("re:/a{1,3}",)
+    with observe_kit_settings({"EXCLUDE_PATHS": "re:/a{1,3}"}):  # bare string is comma-split
+        assert get_observe_kit_settings().exclude_paths == ("re:/a{1", "3}")
