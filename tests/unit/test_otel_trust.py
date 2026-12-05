@@ -116,6 +116,7 @@ def test_default_drops_inbound_traceparent(rf: RequestFactory, get_response: Moc
 
 
 @override_settings(OBSERVE_KIT={})
+@pytest.mark.usefixtures("recording_tracer")
 def test_default_starts_fresh_trace_id(rf: RequestFactory, get_response: Mock) -> None:
     """The resulting span's trace_id must not match the attacker-supplied one."""
     from observe_kit.context import get_request_context
@@ -281,6 +282,7 @@ def test_allowlist_ignores_xff_when_no_trusted_proxies(
 
 
 @override_settings(OBSERVE_KIT={})
+@pytest.mark.usefixtures("recording_tracer")
 def test_default_path_emits_fresh_x_trace_id_header(rf: RequestFactory, get_response: Mock) -> None:
     """When inbound trace is dropped, X-Trace-Id must reflect the fresh server-generated trace."""
     from django.http import HttpResponse

@@ -56,7 +56,7 @@ def test_unset_dataclass_field_does_not_blank_the_record(
         late: int = dataclasses.field(init=False)
 
     log.info("keep", extra={"lazy": Lazy(1)})
-    (line,) = outputs.json_lines()
+    (line,) = outputs.lines(1)
     assert (line["message"], line["lazy"]) == ("keep", {"a": 1})
 
 
@@ -219,7 +219,7 @@ def test_over_budget_extra_keeps_the_other_record_fields(
     outputs: Outputs, log: logging.Logger
 ) -> None:
     log.info("keep", extra={"big": list(range(60_000)), "after": "kept", "n": 3})
-    (line,) = outputs.json_lines()
+    (line,) = outputs.lines(1)
     assert line["big"] == "[Filtered]"
     assert (line["message"], line["after"], line["n"]) == ("keep", "kept", 3)
     assert "trace_id" in line  # added by RequestContextFilter after the caller's extra
@@ -228,7 +228,9 @@ def test_over_budget_extra_keeps_the_other_record_fields(
 def test_ordinary_large_data_is_within_budget(outputs: Outputs, log: logging.Logger) -> None:
     rows = [{"id": n, "name": "row"} for n in range(2000)]
     log.info("x", extra={"rows": rows})
-    assert outputs.json_lines()[0]["rows"] == rows
+    lines = outputs.json_lines()
+    assert lines, outputs.stream.getvalue()[:500]
+    assert lines[0]["rows"] == rows
 
 
 def _colliding_keys(n: int) -> dict[str, int]:
@@ -311,4 +313,6 @@ def test_a_huge_items_view_is_read_within_the_node_budget() -> None:
 def test_items_view_is_not_read_as_positional_pairs(outputs: Outputs, log: logging.Logger) -> None:
     log.info("x", extra={"d": {"password": SECRET, "a": "b"}.items()})
     outputs.assert_clean(SECRET)
-    assert outputs.json_lines()[0]["d"] == {"password": "[Filtered]", "a": "b"}
+    lines = outputs.json_lines()
+    assert lines, outputs.stream.getvalue()[:500]
+    assert lines[0]["d"] == {"password": "[Filtered]", "a": "b"}
