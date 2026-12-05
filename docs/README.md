@@ -26,8 +26,8 @@ DRF, and Wagtail — with PII-aware defaults.
   logs, OTEL, Sentry, and the audit sink.
 - **DRF integration** — automatic ViewSet action detection and span renaming to
   `drf.<ViewSet>.<action>`.
-- **Metrics** — Prometheus counters with label-cardinality caps and optional
-  DB-query tracking.
+- **Metrics** — Prometheus request counters, duration and DB histograms and an
+  in-flight gauge, with label-cardinality caps and optional DB-query tracking.
 - **Audit & Sentry** — audit entries carrying trace IDs and Sentry error
   enrichment.
 

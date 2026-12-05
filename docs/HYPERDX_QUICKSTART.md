@@ -27,7 +27,7 @@ make integration-up
 When all services are healthy you'll see:
 
 ```
-✅ All services are healthy!
+✅ All services are ready!
   - OTEL Collector HTTP: http://localhost:4318
   - HyperDX:            http://localhost:8080   (admin@example.com / Admin123!@#$)
   - Prometheus:         http://localhost:9090

@@ -88,14 +88,7 @@ TestPyPI also refuses to take the same file name twice, even after deletion: **e
 
 - [ ] Check the project page on PyPI: description, links, and files (one wheel, one sdist).
 - [ ] Check the GitHub Release: notes and both files.
-- [ ] After the first release only: add the PyPI badges to the README (before it, they render as "not found"):
-
-  ```markdown
-  [![PyPI](https://img.shields.io/pypi/v/django-observe-kit.svg)](https://pypi.org/project/django-observe-kit/)
-  [![Python versions](https://img.shields.io/pypi/pyversions/django-observe-kit.svg)](https://pypi.org/project/django-observe-kit/)
-  ```
-
-  They can replace the static Python badge. The PyPI project page shows the new README only from the next release.
+- [ ] After the first release only: check that the PyPI and Python-versions badges at the top of the README render (before it, they show "not found"). The PyPI project page shows the new README only from the next release.
 
 ## If something goes wrong
 
