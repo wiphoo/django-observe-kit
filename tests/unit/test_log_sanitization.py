@@ -11,6 +11,7 @@ import logging
 import time
 from collections import namedtuple
 from collections.abc import Iterator
+from importlib.metadata import version
 from typing import Any
 from unittest.mock import patch
 
@@ -22,6 +23,10 @@ from opentelemetry.sdk._logs.export import InMemoryLogRecordExporter, SimpleLogR
 from observe_kit.logging.config import RequestFormatter, configure_logging
 from observe_kit.otel.config import _ensure_otel_logging_handler, _SafeOTelLogHandler
 from observe_kit.pii_rules import PiiConfig, get_pii_config, set_pii_config
+
+# ``exc_info_as_array`` first behaves as tested in python-json-logger 3.3.0.
+_JSON_LOGGER_VERSION = tuple(int(x) for x in version("python-json-logger").split(".")[:2])
+_JSON_LOGGER_HAS_EXC_AS_ARRAY = _JSON_LOGGER_VERSION >= (3, 3)
 
 EMAIL = "alice@example.com"
 SECRET = "s3cr3t-value"
@@ -365,6 +370,9 @@ def test_large_message_stays_fast(outputs: Outputs, log: logging.Logger, chunk: 
     assert EMAIL not in outputs.stream.getvalue()
 
 
+@pytest.mark.skipif(
+    not _JSON_LOGGER_HAS_EXC_AS_ARRAY, reason="exc_info_as_array needs python-json-logger>=3.3"
+)
 def test_exception_as_array_formatter_option(outputs: Outputs, log: logging.Logger) -> None:
     formatter = logging.getLogger().handlers[0].formatter
     with patch.object(formatter, "exc_info_as_array", True, create=True):
