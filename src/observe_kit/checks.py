@@ -1,4 +1,18 @@
-"""Django system checks for observe_kit settings (run by ``manage.py check``)."""
+"""Django system checks for observe_kit settings (run by ``manage.py check``).
+
+Allocated ids (each must stay unique; they are allocated out of file order):
+
+- E001: invalid ``METRICS_AUTH``
+- E002: multiprocess storage import order
+- E003: ``PROMETHEUS_MULTIPROC_DIR`` is empty
+- E004: invalid metrics buckets
+- E005: invalid ``CLASSIFY_UNRESOLVED_ROUTES``
+- E006: invalid ``EXCLUDE_PATHS`` entry
+- W001: token mode without a token
+- W002: multiprocess directory missing or not writable
+
+Next free: E007, W003.
+"""
 
 from __future__ import annotations
 
