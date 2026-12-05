@@ -151,7 +151,7 @@ class TraceContextMiddleware(MiddlewareMixin):
 
         With no current span they would become orphan root traces. An invalid parent does
         not help (the SDK starts a new trace), so use a valid but unsampled one, which a
-        ``ParentBased`` sampler (the SDK default) honours. Detached in ``process_response``.
+        ``ParentBased`` sampler (the SDK default) honours. Restored in ``process_response``.
         """
         try:
             parent = SpanContext(
@@ -161,7 +161,11 @@ class TraceContextMiddleware(MiddlewareMixin):
                 trace_flags=TraceFlags(TraceFlags.DEFAULT),
             )
             ctx = trace.set_span_in_context(trace.NonRecordingSpan(parent))
-            request._observe_kit_excluded_token = otel_context.attach(ctx)
+            # Remember the context to restore rather than a Token: under ASGI,
+            # MiddlewareMixin runs the two hooks in different contexts, where
+            # ``detach(token)`` raises "created in a different Context".
+            request._observe_kit_excluded_prev = otel_context.get_current()
+            otel_context.attach(ctx)
         except Exception:  # noqa: BLE001 - never break a request over tracing hygiene
             logger.debug("Failed to suppress child spans for excluded path", exc_info=True)
 
@@ -325,13 +329,11 @@ class TraceContextMiddleware(MiddlewareMixin):
         span.set_status(Status(StatusCode.ERROR, message))
 
     def process_response(self, request: "HttpRequest", response: "HttpResponse") -> "HttpResponse":
-        token = vars(request).get("_observe_kit_excluded_token")
-        if token is not None:
-            request._observe_kit_excluded_token = None
-            try:
-                otel_context.detach(token)
-            except Exception:  # noqa: BLE001
-                logger.debug("Failed to detach excluded-path context", exc_info=True)
+        prev = vars(request).get("_observe_kit_excluded_prev")
+        if prev is not None:
+            request._observe_kit_excluded_prev = None
+            otel_context.attach(prev)
+            reset_request_context()
             return response
         try:
             span = getattr(request, "_observe_kit_span", None)

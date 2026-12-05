@@ -374,7 +374,8 @@ def init_tracing(
         endpoint: Optional OTLP HTTP endpoint URL (http/https). Base collector
                   URLs are normalized to ``/v1/traces`` and ``/v1/logs``.
         sample_rate: Optional trace sampling ratio (0.0–1.0). None means 100%
-                     sampling (ALWAYS_ON). Uses ParentBased(TraceIdRatioBased)
+                     sampling (ParentBased(ALWAYS_ON)). Otherwise uses
+                     ParentBased(TraceIdRatioBased)
                      so downstream services honour the sampling decision.
 
     Raises:
@@ -400,7 +401,7 @@ def init_tracing(
     sampler = (
         ParentBased(TraceIdRatioBased(sample_rate))
         if sample_rate is not None and 0.0 <= sample_rate <= 1.0
-        else ALWAYS_ON
+        else ParentBased(ALWAYS_ON)
     )
     provider = TracerProvider(resource=resource, sampler=sampler)
     traces_endpoint = _normalize_otlp_http_endpoint(endpoint, "traces")

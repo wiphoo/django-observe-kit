@@ -366,3 +366,59 @@ def test_excluded_request_exception_path_detaches_context(sdk: Tuple[Any, Any]) 
         mw.process_exception(request, ValueError("boom"))
         mw.process_response(request, HttpResponse(status=500))
     assert not trace.get_current_span().get_span_context().is_valid
+
+
+def test_excluded_request_resets_request_context() -> None:
+    from observe_kit.context import get_request_context
+
+    _run("/healthz", EXCLUDE_PATHS=["/healthz"])
+    assert get_request_context().path in (None, "")
+
+
+def test_child_spans_not_exported_with_package_default_sampler() -> None:
+    """The provider configure_tracing() builds without OTEL_SAMPLE_RATE must honour it."""
+    from opentelemetry.sdk.trace.export import SimpleSpanProcessor
+    from opentelemetry.sdk.trace.export.in_memory_span_exporter import InMemorySpanExporter
+
+    from observe_kit.otel.config import init_tracing
+
+    with (
+        patch("observe_kit.otel.config.trace.set_tracer_provider") as mock_set,
+        patch("observe_kit.otel.config._init_otel_log_export"),
+        patch("observe_kit.otel.config._TRACING_INITIALIZED", False),
+    ):
+        init_tracing("svc-default-sampler", sample_rate=None)
+    provider = mock_set.call_args[0][0]
+    exporter = InMemorySpanExporter()
+    provider.add_span_processor(SimpleSpanProcessor(exporter))
+    with patch("observe_kit.otel.middleware.trace.get_tracer", provider.get_tracer):
+        _run_with_child(provider, "/healthz")
+        assert [s.name for s in exporter.get_finished_spans()] == []
+        _run_with_child(provider, "/other")
+        assert {s.name for s in exporter.get_finished_spans()} == {"GET /other", "SELECT 1"}
+
+
+def test_async_excluded_request_detaches_in_a_different_context(
+    sdk: Tuple[Any, Any], caplog: pytest.LogCaptureFixture
+) -> None:
+    """MiddlewareMixin runs process_request/process_response in separate sync_to_async calls."""
+    import asyncio
+
+    from asgiref.sync import markcoroutinefunction
+    from django.test import AsyncRequestFactory
+    from opentelemetry import trace
+
+    async def view(request: HttpRequest) -> HttpResponse:
+        return HttpResponse()
+
+    markcoroutinefunction(view)
+
+    async def go() -> bool:
+        with override_settings(OBSERVE_KIT={"EXCLUDE_PATHS": ["/healthz"]}):
+            await TraceContextMiddleware(view)(AsyncRequestFactory().get("/healthz"))
+        return trace.get_current_span().get_span_context().is_valid
+
+    with caplog.at_level("ERROR"):
+        leaked = asyncio.run(go())
+    assert not leaked
+    assert not [r for r in caplog.records if "detach" in r.getMessage().lower()]
