@@ -170,6 +170,8 @@ class RequestContextMiddleware(MiddlewareMixin):
                 context.route = classify_unresolved_route(
                     context.path, context.status, self._static_prefix
                 )
+                # Lets the span be renamed from the raw path to this bounded label.
+                request._observe_kit_route_classified = True
             context.duration_ms = (
                 request._observe_kit_timer.stop()
                 if hasattr(request, "_observe_kit_timer")

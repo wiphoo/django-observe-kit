@@ -254,6 +254,7 @@ def test_three_signals_agree(caplog: pytest.LogCaptureFixture) -> None:
     assert any(r.getMessage() == "request_complete" for r in caplog.records)
     assert log_route == ROUTE_UNMATCHED
     span.set_attribute.assert_any_call("http.route", ROUTE_UNMATCHED)
+    span.update_name.assert_called_once_with(f"GET {ROUTE_UNMATCHED}")
 
 
 @override_settings(STATIC_URL="/static/")

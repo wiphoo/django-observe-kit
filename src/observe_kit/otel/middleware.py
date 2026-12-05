@@ -305,6 +305,12 @@ class TraceContextMiddleware(MiddlewareMixin):
                 context = get_request_context()
                 if context.route:
                     span.set_attribute("http.route", scrub_span_value(context.route))
+                    if getattr(request, "_observe_kit_route_classified", False):
+                        # The span was named with the raw path before routing; replace it
+                        # so unresolved requests cannot create unbounded span names.
+                        span.update_name(
+                            scrub_span_text(f"{request.method} {scrub_span_value(context.route)}")
+                        )
 
                 status_code = getattr(response, "status_code", None)
 
