@@ -163,8 +163,19 @@ class ObserveKitConfig(AppConfig):
         # Always configure structured JSON logging.
         try:
             from .logging import configure_logging
+            from .logging.config import VALID_LOG_LEVELS
 
-            configure_logging(level=cfg.log_level, pii_levels=cfg.effective_pii_levels)
+            level = cfg.log_level
+            level_invalid = level not in VALID_LOG_LEVELS
+            configure_logging(
+                level="INFO" if level_invalid else level, pii_levels=cfg.effective_pii_levels
+            )
+            if level_invalid:
+                # Never echo the value (it may be a mis-pasted secret); name the setting only.
+                logger.warning(
+                    "observe_kit: LOG_LEVEL is not one of DEBUG, INFO, WARNING, ERROR, CRITICAL; "
+                    "falling back to INFO."
+                )
         except Exception:
             logger.exception("observe_kit: failed to configure structured logging")
 

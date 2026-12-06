@@ -44,11 +44,13 @@ def test_staff_metrics_auth_requires_staff_user(client):
         assert client.get("/metrics").status_code == 200
 
 
-def test_unauthenticated_metrics_warns_when_debug_false(client):
+def test_unconfigured_metrics_logs_notice_when_debug_false(client, caplog):
     _reset_unauth_warning_for_tests()
 
-    with override_settings(DEBUG=False, OBSERVE_KIT=_observe_config(METRICS_AUTH="none")):
-        with pytest.warns(RuntimeWarning, match="/metrics endpoint is exposed"):
+    # METRICS_AUTH is deliberately left unset: only then is the notice emitted.
+    with override_settings(DEBUG=False, OBSERVE_KIT=_observe_config()):
+        with caplog.at_level("WARNING", logger="observe_kit.metrics.prometheus"):
             response = client.get("/metrics")
 
     assert response.status_code == 200
+    assert any("without authentication" in r.getMessage() for r in caplog.records)

@@ -42,7 +42,7 @@ When `INSTALLED_APPS` includes `observe_kit`, `ObserveKitConfig.ready()` auto-ca
 
 | Key | Type | Default | Env var | Notes |
 |---|---|---|---|---|
-| `LOG_LEVEL` | `str` | `"INFO"` | `LOG_LEVEL` | Python logging level. Uppercased automatically. |
+| `LOG_LEVEL` | `str` | `"INFO"` | `LOG_LEVEL` | Python logging level. Whitespace is stripped and the value uppercased; empty means `INFO`. An unrecognised value does not stop startup: it falls back to `INFO` and logs one warning naming the setting (the value is not echoed). `WARN`, `FATAL` and numeric strings such as `"20"` are not supported and also fall back to `INFO`. |
 
 JSON log lines carry a `ts` field: the record's creation time in UTC, ISO-8601 with millisecond precision (truncated, not rounded) and a `Z` suffix (for example `2026-12-06T10:15:30.123Z`). `ts` is appended last, after the other keys. A `ts` you pass in `extra` is kept.
 
@@ -134,7 +134,7 @@ OBSERVE_KIT = {
 
 | Key | Type | Default | Env var | Notes |
 |---|---|---|---|---|
-| `METRICS_AUTH` | `str` | `"none"` | `OBSERVE_KIT_METRICS_AUTH` | Access mode for the `/metrics` endpoint. One of `"none"` (allow all), `"staff"` (require `request.user.is_staff`), or `"token"` (require `Authorization: Bearer <token>`). Case and surrounding whitespace are ignored; any other value raises `ImproperlyConfigured` at runtime and is reported by `manage.py check` (`observe_kit.E001`; `observe_kit.W001` warns when `"token"` has no `METRICS_TOKEN`). When `"none"` and Django `DEBUG` is `False`, a `RuntimeWarning` is emitted once per process. |
+| `METRICS_AUTH` | `str` | `"none"` | `OBSERVE_KIT_METRICS_AUTH` | Access mode for the `/metrics` endpoint. One of `"none"` (allow all), `"staff"` (require `request.user.is_staff`), or `"token"` (require `Authorization: Bearer <token>`). Case and surrounding whitespace are ignored; any other value raises `ImproperlyConfigured` at runtime and is reported by `manage.py check` (`observe_kit.E001`; `observe_kit.W001` warns when `"token"` has no `METRICS_TOKEN`). When `"none"` and Django `DEBUG` is `False`, one structured log notice is emitted on the first unauthenticated scrape per process, unless `METRICS_AUTH` was set explicitly (including to `"none"`). |
 | `METRICS_TOKEN` | `str \| None` | `None` | `OBSERVE_KIT_METRICS_TOKEN` | Bearer token required when `METRICS_AUTH == "token"`. Compared with `hmac.compare_digest`. Empty / missing token rejects every request. |
 
 Recommended for production: configure `"token"` mode and pass the token to your Prometheus scrape config under `authorization.credentials`. Use `"staff"` mode when only humans on the Django admin should be able to scrape.
