@@ -116,12 +116,13 @@ Each output works on a copy. The record, your `extra` objects and your arguments
 - **`extra` fields and dict messages** get the field rules (built-in and `EXTRA_*`): for example `authorization` and `cookie` are removed, `email` and `phone` masked, and `ip` and `user-agent` hashed at `SENSITIVE`. Values under a `BODY_SECRET_KEYS` name (the [credential list](#credential-redaction-otel-sentry-and-audit-sinks) without `code`, `key`, `session` and `sig`) become `[Filtered]`, unless an active operator rule for that name applies instead. An inactive `EXTRA_HASH_FIELDS` rule (at `BASIC`) does not turn redaction off.
 - **Containers are opened** so that the rules see inside: mappings, sequences, sets, dict views, named tuples and dataclasses (every field except `field(repr=False)` ones). The same rules apply to containers passed as `%` arguments. In `request.META`-style keys, `HTTP_*` also matches its header name, `*_COOKIE` and `cookies` keys are removed, and `QUERY_STRING` is scrubbed as a query. Other objects are written as their `str()`, on both outputs.
 - **Free text** (the formatted message, `extra` strings and keys, exception text and stack info) only has emails masked, URLs scrubbed and [`token=...` text](#credential-redaction-otel-sentry-and-audit-sinks) redacted: credential query values in URLs (the full list, including `code`, `key`, `session` and `sig`) become `REDACTED`, and `user:password@` is removed.
+- **The `request` extra** that Django attaches to 4xx/5xx records (`django.request`, `django.security.*`) is written as `<METHOD path>`, without the query string, on these two outputs and in [Sentry](#log-data-in-sentry). This happens at every level, `NONE` included, because the request's `repr()` carries the full query string. Other `request` extras (strings, dicts) are unchanged. The path is written as is, so a secret inside the path is not masked at `NONE`. The `django.server` (`runserver`) message text still carries the query.
 - **Format changes:** the message is formatted before sanitizing, so the sanitized record has no `args`. In OpenTelemetry export, `exc_info` is replaced by sanitized `exception.type`, `exception.message` and `exception.stacktrace` attributes. `bytes` are written as text, and a rewritten URL query is re-encoded.
 - **Failures:** a record that cannot be sanitized (for example a bad format string) is replaced by `[Filtered] observe_kit: log record could not be sanitized` with only the logger, level and source location. Its `extra` and request fields, such as `trace_id`, are not written.
 
 In OpenTelemetry export, lone surrogate characters become U+FFFD at every level, including `NONE`: one in a message or `%` argument would fail the export of its whole batch. The console output writes them as JSON escapes. To do this, dict keys in an exported dict message are written as strings (colliding keys are numbered). A value this cannot walk, such as extremely deep nesting, is left unchanged.
 
-`PII_LEVELS["logs"] = "NONE"` turns this off for these two outputs (not for [Sentry](#log-data-in-sentry) or the surrogate replacement). Read the [limits](#log-records) before relying on it.
+`PII_LEVELS["logs"] = "NONE"` turns this off for these two outputs (not for [Sentry](#log-data-in-sentry), the surrogate replacement or the `request` extra reduction). Read the [limits](#log-records) before relying on it.
 
 The OpenTelemetry log handler also skips records logged while the SDK is calling an exporter (HTTP or gRPC, logs or traces), such as `urllib3` request lines and exporter errors; exporting them caused an endless export loop. Other handlers still receive them. The cost: anything else logged on the exporting thread during that call (for example by a custom exporter or a `requests` hook), or while other code has set OpenTelemetry's instrumentation-suppression flag, is not exported through this handler either. This relies on a private OpenTelemetry context key; if it cannot be imported, the handler skips every record from the `opentelemetry`, `urllib3`, `requests` and `grpc` loggers instead.
 
@@ -129,10 +130,10 @@ It also skips records logged on the thread `sentry-sdk` sends from (`sentry-sdk.
 
 ## Log data in Sentry
 
-The Sentry SDK builds breadcrumbs and events from the **original** log record, not from your console output. Unless the Sentry level is `NONE`, the client set up by `init_sentry()` applies the log record rules to them before the Sentry scrubbing:
+The Sentry SDK builds breadcrumbs and events from the **original** log record, not from your console output. Unless the Sentry level is `NONE`, the client set up by `init_sentry()` applies the log record rules to them before the Sentry scrubbing (at `NONE` only the `request` extra is reduced to `<METHOD path>`, in event `extra` and breadcrumb `data`; nothing else is scrubbed):
 
 - **What:** breadcrumb `message` and `data`, and a log event's `logentry` and `extra`.
-- **Level:** the stricter of the `logs` and `sentry` levels. `logs: NONE` leaves the console raw but not Sentry. `sentry: NONE` is a full opt-out: log data is sent raw.
+- **Level:** the stricter of the `logs` and `sentry` levels. `logs: NONE` leaves the console raw but not Sentry. `sentry: NONE` is a full opt-out: log data is sent raw, except that a `request` extra is still reduced to `<METHOD path>`.
 - **`before_send`** sees this data already cleaned; `hint["log_record"]` is still the original record.
 - **Grouping:** `logentry.message` stays the `%` template. `logentry.params` is sent only when every argument is a plain JSON value (exact `str`, `int`, `float`, `bool` or `None`, and `dict` with `str` keys, `list` or `tuple` of these), and is also left out when cleaning is seen to change the message or an argument.
 - **A value that raises** while being cleaned (for example in a repr processor you added with `add_global_repr_processor`, or in a tuple subclass's `_fields` property) is sent as `[Filtered]`; the rest of the record is kept. This does not cover a bad format string, or an error while the field rules open a `%` argument: those still replace the whole record with the [placeholder](#log-record-sanitization-logs-sink).
@@ -262,7 +263,7 @@ The same request can land in `logs` and `sentry` at the same time with different
 
 ## Known limitations
 
-Scrubbing works on field names and recognisable patterns. Treat it as a safety net, not a guarantee, and keep secrets out of what you send. The following are **not** protected, checked with default settings in 0.1.0 and updated for 0.3.0.
+Scrubbing works on field names and recognisable patterns. Treat it as a safety net, not a guarantee, and keep secrets out of what you send. The following are **not** protected, checked with default settings in 0.1.0 and updated for 0.3.1.
 
 ### Tracing
 
