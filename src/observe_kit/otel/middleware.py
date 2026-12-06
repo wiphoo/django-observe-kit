@@ -61,9 +61,9 @@ def _sanitized_target(request: HttpRequest) -> str:
     full: str = request.get_full_path()
     path, sep, _ = full.partition("?")
     path = scrub_span_text(path)
-    if not sep:
-        return path
     cfg = get_observe_kit_settings()
+    if not sep or not cfg.span_include_query:
+        return path
     drop, mask, hsh = effective_sets(
         cfg.extra_drop_headers | QUERY_SECRET_KEYS, cfg.extra_mask_fields, cfg.extra_hash_fields
     )

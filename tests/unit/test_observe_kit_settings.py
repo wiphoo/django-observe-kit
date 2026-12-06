@@ -7,6 +7,10 @@ from typing import Any
 from unittest.mock import patch
 
 import pytest
+from django.core.exceptions import ImproperlyConfigured
+from django.test import override_settings
+
+from observe_kit.settings import get_observe_kit_settings
 
 # ── Defaults ──────────────────────────────────────────────────────────────────
 
@@ -261,3 +265,26 @@ def test_valid_boolean_spellings_still_parse(key: str, attr: str, raw: Any, expe
 
     with override_settings(OBSERVE_KIT={key: raw}):
         assert getattr(get_observe_kit_settings(), attr) is expected
+
+
+class TestSpanIncludeQuery:
+    def test_default_true(self) -> None:
+        with override_settings(OBSERVE_KIT={}):
+            assert get_observe_kit_settings().span_include_query is True
+
+    def test_dict_false(self) -> None:
+        with override_settings(OBSERVE_KIT={"SPAN_INCLUDE_QUERY": False}):
+            assert get_observe_kit_settings().span_include_query is False
+
+    def test_env_off_and_blank(self, monkeypatch: pytest.MonkeyPatch) -> None:
+        monkeypatch.setenv("OBSERVE_KIT_SPAN_INCLUDE_QUERY", "off")
+        with override_settings(OBSERVE_KIT={}):
+            assert get_observe_kit_settings().span_include_query is False
+        monkeypatch.setenv("OBSERVE_KIT_SPAN_INCLUDE_QUERY", " ")
+        with override_settings(OBSERVE_KIT={}):
+            assert get_observe_kit_settings().span_include_query is True
+
+    def test_unrecognised_raises(self) -> None:
+        with override_settings(OBSERVE_KIT={"SPAN_INCLUDE_QUERY": "ture"}):
+            with pytest.raises(ImproperlyConfigured, match="SPAN_INCLUDE_QUERY"):
+                get_observe_kit_settings()

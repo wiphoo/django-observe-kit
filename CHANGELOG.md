@@ -4,6 +4,11 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+### Added
+
+- `SPAN_INCLUDE_QUERY` setting (env `OBSERVE_KIT_SPAN_INCLUDE_QUERY`, default `True`, so behaviour is unchanged). Set it to `False` to keep the span `http.target` attribute to the scrubbed request path with no query string (#319). Unrecognised values are rejected like the other boolean settings (`observe_kit.E007`).
+- JSON log lines now include a `ts` field: UTC ISO-8601 with millisecond precision (truncated, not rounded; appended as the last key), from the record's creation time (part of #321; no existing field is changed or removed).
+
 ### Fixed
 
 - Security (#316): the `request` log extra that Django attaches to every 4xx/5xx log record (`django.request`, `django.security.*` such as `DisallowedHost`) is now logged as `<METHOD path>`, with no query string, on the JSON console, in OTLP log export and in Sentry event `extra` and breadcrumb `data`. Before, its repr put the full query string in the log, including non-secret keys and values. This applies at every PII level, `NONE` included (at Sentry `NONE` only this reduction is applied, nothing else is scrubbed). Other `request` extras (strings, dicts) are unchanged. The path is logged raw at `NONE`, so a value embedded in the path is not masked there. The `django.server` (runserver) message text still carries the query; that is a development server and out of scope.
