@@ -756,8 +756,7 @@ def _rule_key(key: str) -> Optional[str]:
     """
     if "%" not in key:
         return key
-    decoded, exhausted = _bounded_unquote(key)
-    return None if exhausted else decoded
+    return decode_or_none(key)
 
 
 def _apply_key_rules(key: Any, rule_key: Any, value: Any, opts: _PiiOpts) -> Tuple[bool, Any]:
