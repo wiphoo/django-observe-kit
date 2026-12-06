@@ -9,7 +9,7 @@ from unittest.mock import patch
 
 import pytest
 from django.http import HttpResponse
-from django.test import RequestFactory, override_settings
+from django.test import RequestFactory
 from django.urls import ResolverMatch
 from opentelemetry.sdk.trace import ReadableSpan, TracerProvider
 from opentelemetry.sdk.trace.export import SimpleSpanProcessor
@@ -196,19 +196,20 @@ def test_path_keeps_context_around_masked_email(traces: Traces) -> None:
 
 @pytest.mark.parametrize("level", ABOVE_NONE)
 def test_invalid_host_setup_failure_is_scrubbed(traces: Traces, level: str) -> None:
-    """get_host() raises mid-setup, and the span context manager exits with that error."""
+    """Setup fails mid-way on a host read, and the span exits with that (scrubbed) error."""
     _level(level)
     middleware = TraceContextMiddleware(lambda r: HttpResponse())
     request = RequestFactory().get("/ok/", HTTP_HOST="alice@corp.example")
-    with override_settings(ALLOWED_HOSTS=["testserver"]):
+    boom = RuntimeError("bad host alice@corp.example")
+    with patch("observe_kit.otel.middleware.safe_get_host", side_effect=boom):
         middleware.process_request(request)
     (span,) = traces[0].get_finished_spans()
     _assert_clean(span)
     (event,) = span.events
-    assert event.attributes["exception.type"].endswith("DisallowedHost")
+    assert event.attributes["exception.type"].endswith("RuntimeError")
     assert event.attributes["exception.escaped"] == "False"
     assert span.status.status_code == StatusCode.ERROR
-    assert span.status.description.startswith("DisallowedHost: ")
+    assert span.status.description.startswith("RuntimeError: ")
 
 
 @pytest.mark.parametrize("level", ABOVE_NONE)

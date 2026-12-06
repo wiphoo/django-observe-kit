@@ -1,5 +1,6 @@
 """Unit tests for OpenTelemetry middleware."""
 
+from collections.abc import Iterator
 from unittest.mock import MagicMock, Mock, patch
 
 import pytest
@@ -411,3 +412,48 @@ def test_http_target_too_many_fields_redacts_query_without_aborting_span(
     target, everything = _target_and_attrs(request_factory, mock_get_response, f"/big?{query}")
     assert target == "/big?REDACTED"
     assert "SECRETTOKEN" not in everything
+
+
+@pytest.fixture
+def no_provider() -> Iterator[None]:
+    """Make the middleware see the API's placeholder tracer, whatever other tests installed."""
+    from opentelemetry import trace
+
+    placeholder = trace.ProxyTracerProvider().get_tracer("x")
+    with patch("observe_kit.otel.middleware.trace.get_tracer", return_value=placeholder):
+        yield
+
+
+@pytest.mark.usefixtures("no_provider")
+def test_no_provider_gives_valid_trace_id_and_no_warning(
+    request_factory: RequestFactory, mock_get_response: Mock, caplog: pytest.LogCaptureFixture
+) -> None:
+    """With no tracer provider installed: no warning, and a usable 32-char trace id (#317)."""
+    import logging
+
+    from observe_kit.context import get_request_context
+
+    caplog.set_level(logging.DEBUG)
+    middleware = TraceContextMiddleware(mock_get_response)
+    request = request_factory.get("/test/")
+    middleware.process_request(request)
+    trace_id = get_request_context().trace_id
+    response = middleware.process_response(request, HttpResponse())
+    assert trace_id is not None and len(trace_id) == 32
+    assert response["X-Trace-Id"] == trace_id
+    assert not [r for r in caplog.records if r.levelno >= logging.WARNING]
+
+
+@pytest.mark.usefixtures("no_provider")
+def test_no_provider_leaves_global_provider_untouched(
+    request_factory: RequestFactory, mock_get_response: Mock
+) -> None:
+    """The bare provider is private: the one-shot global slot stays free (#317)."""
+    from opentelemetry import trace
+
+    before = trace.get_tracer_provider()
+    middleware = TraceContextMiddleware(mock_get_response)
+    request = request_factory.get("/test/")
+    middleware.process_request(request)
+    middleware.process_response(request, HttpResponse())
+    assert trace.get_tracer_provider() is before
