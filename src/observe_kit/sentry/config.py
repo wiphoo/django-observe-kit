@@ -70,7 +70,7 @@ from ..pii_rules import is_databag_key as _pii_is_databag_key
 from .scrub.bare_credentials import redact_bare_credentials
 from .scrub.constants import REDACTED
 from .scrub.decode import bounded_unquote as _bounded_unquote
-from .scrub.decode import decode_scan, still_encoded, unquote_n
+from .scrub.decode import decode_or_none, decode_scan, still_encoded, unquote_n
 from .scrub.emails import _dedupe_masked_key, _mask_email_key, _mask_emails, _mask_emails_in_leaves
 from .scrub.locate import _USERINFO_SLASHES_RE as _NESTED_USERINFO_RE
 from .scrub.locate import (
@@ -438,8 +438,8 @@ def _repair_url(value: str) -> Optional[str]:
     the decode cap is exhausted or either form is unparseable (the caller redacts
     the value wholesale).
     """
-    decoded, exhausted = _bounded_unquote(value)
-    if exhausted:
+    decoded = decode_or_none(value)
+    if decoded is None:
         return None
     if decoded == value:
         return value
