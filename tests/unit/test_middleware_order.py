@@ -2,7 +2,8 @@
 
 from __future__ import annotations
 
-from observe_kit.apps import _CANONICAL_MIDDLEWARE_ORDER, _validate_middleware_order
+from observe_kit.middleware_order import _CANONICAL_MIDDLEWARE_ORDER
+from observe_kit.middleware_order import validate_middleware_order as _validate_middleware_order
 
 OTEL = "observe_kit.otel.middleware.TraceContextMiddleware"
 LOGGING = "observe_kit.logging.middleware.RequestLoggingMiddleware"
@@ -133,50 +134,6 @@ def test_missing_required_warnings_are_in_canonical_order() -> None:
                 break
 
     assert flagged_in_order == canonical_order
-
-
-# ---------------------------------------------------------------------------
-# Opt-out behaviour at ObserveKitConfig.ready() (qodo gap #1)
-# ---------------------------------------------------------------------------
-
-
-def test_ready_skips_validator_when_opt_out_is_false() -> None:
-    """OBSERVE_KIT['VALIDATE_MIDDLEWARE_ORDER']=False must prevent the
-    validator from running at startup."""
-    from unittest.mock import patch
-
-    from observe_kit.apps import ObserveKitConfig
-    from tests.unit.conftest import make_observe_kit_settings
-
-    cfg = make_observe_kit_settings(validate_middleware_order=False)
-    with patch("observe_kit.settings.get_observe_kit_settings", return_value=cfg):
-        with patch("observe_kit.apps._validate_middleware_order") as mock_validator:
-            with patch("observe_kit.logging.configure_logging"):
-                with patch("observe_kit.otel.init_tracing"):
-                    with patch("observe_kit.sentry.init_sentry"):
-                        app = ObserveKitConfig.create("observe_kit")
-                        app.ready()
-    mock_validator.assert_not_called()
-
-
-def test_ready_runs_validator_when_opt_out_is_true_default() -> None:
-    """Default config (validate_middleware_order=True) runs the validator."""
-    from unittest.mock import patch
-
-    from observe_kit.apps import ObserveKitConfig
-    from tests.unit.conftest import make_observe_kit_settings
-
-    cfg = make_observe_kit_settings(validate_middleware_order=True)
-    with patch("observe_kit.settings.get_observe_kit_settings", return_value=cfg):
-        with patch(
-            "observe_kit.apps._validate_middleware_order", return_value=[]
-        ) as mock_validator:
-            with patch("observe_kit.logging.configure_logging"):
-                with patch("observe_kit.otel.init_tracing"):
-                    with patch("observe_kit.sentry.init_sentry"):
-                        app = ObserveKitConfig.create("observe_kit")
-                        app.ready()
-    mock_validator.assert_called_once()
 
 
 # ---------------------------------------------------------------------------

@@ -11,8 +11,9 @@ Allocated ids (each must stay unique; they are allocated out of file order):
 - E007: unrecognised boolean setting
 - W001: token mode without a token
 - W002: multiprocess directory missing or not writable
+- W003: ``MIDDLEWARE`` order (misordered or missing observe_kit middleware)
 
-Next free: E008, W003.
+Next free: E008, W004.
 """
 
 from __future__ import annotations
@@ -22,6 +23,8 @@ from typing import Any, List
 
 from django.core.checks import CheckMessage, Error, Warning, register
 from django.core.exceptions import ImproperlyConfigured
+
+from observe_kit.middleware_order import validate_middleware_order as validate_middleware_order
 
 
 @register()  # type: ignore[untyped-decorator]
@@ -175,3 +178,34 @@ def check_multiprocess_dir(app_configs: Any, **kwargs: Any) -> List[CheckMessage
             )
         ]
     return []
+
+
+@register()  # type: ignore[untyped-decorator]
+def check_middleware_order(app_configs: Any, **kwargs: Any) -> List[CheckMessage]:
+    """Report misordered observe_kit ``MIDDLEWARE`` entries (``observe_kit.W003``).
+
+    Stays quiet, as the old startup log did, when ``OBSERVE_KIT`` is absent or
+    ``ENABLED`` is false, when ``VALIDATE_MIDDLEWARE_ORDER`` is false, when the
+    settings are invalid (reported by another check) or when no observe_kit
+    middleware is listed.
+    """
+    from django.conf import settings
+
+    from observe_kit.settings import get_observe_kit_settings
+
+    try:
+        cfg = get_observe_kit_settings()
+    except ImproperlyConfigured:
+        return []  # reported by observe_kit.E001 or observe_kit.E007
+    if not (cfg.configured and cfg.enabled and cfg.validate_middleware_order):
+        return []
+    middleware = list(getattr(settings, "MIDDLEWARE", None) or [])
+    return [
+        Warning(
+            msg,
+            hint="See docs/middleware.md for the canonical order, or set "
+            "OBSERVE_KIT['VALIDATE_MIDDLEWARE_ORDER'] = False.",
+            id="observe_kit.W003",
+        )
+        for msg in validate_middleware_order(middleware)
+    ]

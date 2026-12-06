@@ -81,6 +81,22 @@ RequestLogging       → emit "request_complete" JSON log
 TraceContext         → set HTTP status on span, write X-Trace-Id header, end span, reset context
 ```
 
+## Validating your MIDDLEWARE
+
+`python manage.py check` reports a misordered or incomplete Observe Kit block as `observe_kit.W003`, one warning per problem. The check is silent when `OBSERVE_KIT` is absent, `ENABLED` is false, `VALIDATE_MIDDLEWARE_ORDER` is false, or none of the Observe Kit middleware is listed. It replaces the startup log lines of earlier versions. To fail CI on it, run `manage.py check --fail-level WARNING`; to silence it, set `SILENCED_SYSTEM_CHECKS = ["observe_kit.W003"]`.
+
+To assert it in your own test suite, use the public validator, which takes a list of dotted paths and returns messages (empty means valid):
+
+```python
+from django.conf import settings
+
+from observe_kit.checks import validate_middleware_order
+
+
+def test_observe_kit_middleware_order():
+    assert validate_middleware_order(settings.MIDDLEWARE) == []
+```
+
 ## Failure handling
 
 Every middleware wraps its logic in `try/except`. A failure inside any single middleware logs a warning and lets the request continue. `RequestContextMiddleware.process_exception` and `process_response` always remove the DB connection wrappers so an exception cannot leak instrumentation between requests.
