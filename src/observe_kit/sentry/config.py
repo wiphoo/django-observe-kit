@@ -2160,8 +2160,8 @@ def _scrub_encoded_pair_queries(text: str, opts: _PiiOpts, depth: int) -> str:
         while end < len(text) and not (text[end].isspace() or text[end] in _TEXT_QUERY_RUN_STOPS):
             end += 1
         run = text[start + 1 : end]
-        decoded, exhausted = _bounded_unquote(run) if "=" not in run else (run, False)
-        if decoded != run and (exhausted or "=" in decoded):
+        decoded = decode_or_none(run) if "=" not in run else run
+        if decoded != run and (decoded is None or "=" in decoded):
             new = _scrub_query_string(run, opts, depth)
             if parse_qsl(new, keep_blank_values=True) != parse_qsl(run, keep_blank_values=True):
                 out += (text[pos : start + 1], new)
