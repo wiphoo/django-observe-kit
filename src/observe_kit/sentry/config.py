@@ -330,8 +330,8 @@ def _scrub_masked_field_result(key_lower: str, original: Any, scrubbed: Any, opt
 
 
 def _fragment_carries_pii(fragment: str) -> bool:
-    decoded, exhausted = _bounded_unquote(fragment)
-    return exhausted or "=" in decoded or "@" in decoded
+    decoded = decode_or_none(fragment)
+    return decoded is None or "=" in decoded or "@" in decoded
 
 
 def _is_sha256_hex(value: Any) -> bool:
