@@ -946,8 +946,8 @@ def _scrub_url(url: str, opts: _PiiOpts, depth: int = 0) -> str:
     if "@" in netloc:  # strip user:password@, keep host[:port] as written
         netloc = f"{_REDACTED}@{netloc.rsplit('@', 1)[1]}"
     elif "%" in netloc:  # encoded ``%40`` userinfo — decode only when encoded
-        decoded_netloc, exhausted = _bounded_unquote(netloc)
-        if exhausted:
+        decoded_netloc = decode_or_none(netloc)
+        if decoded_netloc is None:
             netloc = _REDACTED
         elif "@" in decoded_netloc:
             netloc = f"{_REDACTED}@{decoded_netloc.rsplit('@', 1)[1]}"
