@@ -181,7 +181,7 @@ Under gunicorn or any server with several worker processes, set the `PROMETHEUS_
 
 ### System checks
 
-`python manage.py check` reports these ids (they are also listed in the `observe_kit.checks` docstring):
+`python manage.py check` reports these ids (they are also listed in the `observe_kit.checks` docstring). An invalid `METRICS_AUTH` (E001) or boolean setting (E007) can also stop Django at startup, before `check` runs:
 
 | Id | Level | Meaning |
 |---|---|---|
