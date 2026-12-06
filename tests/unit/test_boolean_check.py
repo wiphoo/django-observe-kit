@@ -36,3 +36,10 @@ def test_span_include_query_reported_as_e007() -> None:
         (error,) = check_boolean_settings(None)
     assert error.id == "observe_kit.E007"
     assert "SPAN_INCLUDE_QUERY" in error.msg
+
+
+def test_tenant_from_host_reported_as_e007() -> None:
+    with override_settings(OBSERVE_KIT={"TENANT_FROM_HOST": "ture"}):
+        (error,) = check_boolean_settings(None)
+    assert error.id == "observe_kit.E007"
+    assert "TENANT_FROM_HOST" in error.msg
