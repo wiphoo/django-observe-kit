@@ -9,7 +9,7 @@ exactly one place instead of the copy-pasted loops that previously drifted apart
 
 from __future__ import annotations
 
-from typing import Callable, Tuple
+from typing import Callable, Optional, Tuple
 from urllib.parse import unquote
 
 # A value can be percent-encoded several layers deep (``%2540`` → ``%40`` →
@@ -43,6 +43,22 @@ def still_encoded(decoded: str) -> bool:
     scrub) rather than restored.
     """
     return unquote(decoded) != decoded
+
+
+def decode_or_none(value: str) -> Optional[str]:
+    """The shared exhaustion policy: bounded-decode, or ``None`` once the cap is spent.
+
+    ``None`` means the value was still changing after :data:`MAX_DECODE_PASSES`;
+    every caller fails closed on it (redact, or treat the value as carrying PII)
+    instead of keeping a half-decoded value. Defined once so no site re-decides it.
+    """
+    decoded, exhausted = bounded_unquote(value)
+    return None if exhausted else decoded
+
+
+def scan_exhausted(decoded: str, capped: bool) -> bool:
+    """The same policy for :func:`decode_scan`: ``capped`` and still changing → redact."""
+    return capped and still_encoded(decoded)
 
 
 def decode_scan(
