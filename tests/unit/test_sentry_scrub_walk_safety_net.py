@@ -116,8 +116,8 @@ def test_golden_event_with_unclean_keys_not_held(variant: str) -> None:
     """Parents with keys ``_clean_keys`` rejects are not held, so the multi-pass path runs."""
     level, hsh, mask = _VARIANTS[variant]
     body = {"phone": "0812345678", "e": "alice@example.com", "k": "v", "note": "n"}
-    bad = {b"x": 1, "b'phone'": "0812345678"}
-    event = {
+    bad: Dict[Any, Any] = {b"x": 1, "b'phone'": "0812345678"}
+    event: Dict[str, Any] = {
         **bad,
         "extra": dict(body),
         "contexts": {"c": dict(body)},
@@ -126,7 +126,9 @@ def test_golden_event_with_unclean_keys_not_held(variant: str) -> None:
         "breadcrumbs": {"values": [{**bad, "data": dict(body)}]},
         "exception": {"values": [{"stacktrace": {"frames": [{**bad, "vars": dict(body)}]}}]},
     }
-    probe = copy.deepcopy(event)  # scrub_event mutates in place, so copy before scrubbing
+    probe: Dict[str, Any] = copy.deepcopy(
+        event
+    )  # scrub_event mutates in place, so copy before scrubbing
     _cell(f"unclean:{variant}", scrub(event, level, hsh, mask))
 
     # The bad-key parents are not held (multi-pass path); a clean sibling parent still is.
@@ -243,6 +245,12 @@ def test_fused_walk_matches_recorded_corpus() -> None:
     cells file, not only the corpus::
 
         UPDATE_GOLDEN=1 uv run pytest tests/unit/test_sentry_scrub_walk_safety_net.py -q --no-cov
+        uv run pytest tests/unit/test_sentry_scrub_fused_walk.py \\
+            tests/unit/test_sentry_scrub_walk_safety_net.py -q --no-cov
+
+    Then ``git diff --stat tests/unit/data/sentry_scrub_golden_cells.json`` must show only the
+    ``corpus`` list changed. The recorded hashes also depend on the Django settings the repo's
+    root conftest sets up, so they differ when run outside pytest.
     """
     examples: List[Any] = []
 
@@ -283,12 +291,14 @@ def test_fused_walk_matches_recorded_corpus() -> None:
     )
 
 
+@pytest.mark.parametrize("pairs", [False, True], ids=["dict-headers", "pair-headers"])
 @pytest.mark.parametrize("masked", [False, True], ids=["no-mask", "mask-remote_addr"])
 @pytest.mark.parametrize("level", [BASIC, SENSITIVE], ids=["basic", "sensitive"])
-def test_hash_ip_fields_after_fold_unchanged(level: PiiLevel, masked: bool) -> None:
+def test_hash_ip_fields_after_fold_unchanged(level: PiiLevel, masked: bool, pairs: bool) -> None:
     ip = "192.0.2.1"
+    headers: Any = [[b"X-Real-IP", ip.encode()]] if pairs else {b"X-Real-IP": ip.encode()}
     event = {
-        "request": {"env": {"REMOTE_ADDR": ip}, "headers": {b"X-Real-IP": ip.encode()}},
+        "request": {"env": {"REMOTE_ADDR": ip}, "headers": headers},
         "user": {"ip_address": ip},
     }
     out = scrub(event, level, extra_mask=frozenset({"remote_addr"}) if masked else None)
@@ -297,11 +307,8 @@ def test_hash_ip_fields_after_fold_unchanged(level: PiiLevel, masked: bool) -> N
         out["request"]["headers"],
         out["user"]["ip_address"],
     )
-    h = _hash(ip)
-    if level is BASIC:
-        assert h not in repr(got)
-        return
-    assert got[1] == {"X-Real-IP": h}
-    assert got[2] == h
-    # mask names are lower-cased DB names ("REMOTE_ADDR" would not match); a mask wins here only
-    assert (got[0] != h) is masked
+    h = _hash(ip) if level is SENSITIVE else ip
+    # mask names are lower-cased DB names ("REMOTE_ADDR" would not match); a mask wins on env only
+    env = "19***" if masked else h
+    hdr: Any = [["X-Real-IP", h]] if pairs else {"X-Real-IP": h}
+    assert got == (env, hdr, h)
