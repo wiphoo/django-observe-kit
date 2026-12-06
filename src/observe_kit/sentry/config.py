@@ -70,7 +70,7 @@ from ..pii_rules import is_databag_key as _pii_is_databag_key
 from .scrub.bare_credentials import redact_bare_credentials
 from .scrub.constants import REDACTED
 from .scrub.decode import bounded_unquote as _bounded_unquote
-from .scrub.decode import decode_or_none, decode_scan, still_encoded, unquote_n
+from .scrub.decode import decode_or_none, decode_scan, scan_exhausted, still_encoded, unquote_n
 from .scrub.emails import _dedupe_masked_key, _mask_email_key, _mask_emails, _mask_emails_in_leaves
 from .scrub.locate import _USERINFO_SLASHES_RE as _NESTED_USERINFO_RE
 from .scrub.locate import (
@@ -616,7 +616,7 @@ def _outer_scrub_handles(raw: str) -> bool:
     if matched:
         return True
     if capped:
-        return still_encoded(decoded)  # exhausted: the outer scrub redacts it
+        return scan_exhausted(decoded, capped)  # exhausted: the outer scrub redacts it
     return _prefixed_url_split(decoded) is not None
 
 
