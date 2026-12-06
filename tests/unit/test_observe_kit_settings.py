@@ -178,6 +178,7 @@ def test_enabled_false_bool(observe_kit_settings: Any) -> None:
         ("VALIDATE_MIDDLEWARE_ORDER", "validate_middleware_order", True),
         ("TRUST_INCOMING_TRACE_CONTEXT", "trust_incoming_trace_context", False),
         ("TENANT_HEADER_TRUSTED", "tenant_header_trusted", False),
+        ("TENANT_FROM_HOST", "tenant_from_host", True),
     ],
 )
 def test_blank_boolean_uses_default(
@@ -202,6 +203,7 @@ _BOOL_KEYS = [
     ("VALIDATE_MIDDLEWARE_ORDER", "validate_middleware_order"),
     ("TRUST_INCOMING_TRACE_CONTEXT", "trust_incoming_trace_context"),
     ("TENANT_HEADER_TRUSTED", "tenant_header_trusted"),
+    ("TENANT_FROM_HOST", "tenant_from_host"),
 ]
 
 

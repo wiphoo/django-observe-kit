@@ -249,6 +249,19 @@ class ObserveKitSettings:
     subdomain are unaffected.
     """
 
+    tenant_from_host: bool = True
+    """Derive the tenant from the Host subdomain (``acme.example.com`` -> ``acme``) when
+    nothing earlier resolved one. Default ``True`` (unchanged behaviour). ``False`` skips
+    that step, so a bare ``acme.example.com`` yields no tenant.
+    """
+
+    tenant_resolver: Optional[str] = None
+    """Dotted path to a ``Callable[[HttpRequest], Optional[str]]`` giving the tenant id.
+    Consulted after ``request.tenant`` and the trusted ``X-Tenant-ID`` header, before the
+    Host subdomain. The result must match ``[A-Za-z0-9._:-]{1,128}`` or it is dropped;
+    ``None`` or an exception falls through. An unimportable path is ``observe_kit.E008``.
+    """
+
     metrics_in_progress: bool = True
     """Track the ``http_requests_in_progress`` gauge in ``PrometheusRequestMiddleware``.
     Default ``True``; one unlabelled series. Set ``False`` to emit no such series.
@@ -413,6 +426,14 @@ def get_observe_kit_settings() -> ObserveKitSettings:
         raw_tenant_header, default=False, name="TENANT_HEADER_TRUSTED"
     )
 
+    tenant_from_host = _as_strict_bool(
+        _get("TENANT_FROM_HOST", "OBSERVE_KIT_TENANT_FROM_HOST", default=True),
+        default=True,
+        name="TENANT_FROM_HOST",
+    )
+    raw_resolver = _get("TENANT_RESOLVER", "OBSERVE_KIT_TENANT_RESOLVER")
+    tenant_resolver = str(raw_resolver).strip() or None if raw_resolver else None
+
     metrics_in_progress = _as_strict_bool(
         _get("METRICS_IN_PROGRESS", "OBSERVE_KIT_METRICS_IN_PROGRESS", default=True),
         default=True,
@@ -471,6 +492,8 @@ def get_observe_kit_settings() -> ObserveKitSettings:
         validate_middleware_order=validate_middleware_order,
         metrics_max_label_cardinality=metrics_max_label_cardinality,
         tenant_header_trusted=tenant_header_trusted,
+        tenant_from_host=tenant_from_host,
+        tenant_resolver=tenant_resolver,
         metrics_in_progress=metrics_in_progress,
         span_include_query=span_include_query,
         exclude_paths=_as_raw_entries(_get("EXCLUDE_PATHS", "OBSERVE_KIT_EXCLUDE_PATHS")),

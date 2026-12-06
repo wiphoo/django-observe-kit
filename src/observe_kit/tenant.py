@@ -1,9 +1,12 @@
 from __future__ import annotations
 
+import logging
 import re
-from typing import TYPE_CHECKING, Optional, TypeAlias
+from functools import lru_cache
+from typing import TYPE_CHECKING, Any, Callable, Optional, TypeAlias, cast
 
-from django.core.exceptions import DisallowedHost
+from django.core.exceptions import DisallowedHost, ImproperlyConfigured
+from django.utils.module_loading import import_string
 
 from .proxies import is_trusted_peer
 from .settings import get_observe_kit_settings
@@ -15,6 +18,8 @@ if TYPE_CHECKING:
 else:
     RequestType: TypeAlias = object
 
+
+logger = logging.getLogger(__name__)
 
 _TENANT_ID_RE = re.compile(r"[A-Za-z0-9._:-]{1,128}")  # 128 = AuditLog.tenant_id max_length
 # Decimal or hex, as in the last part of any IPv4 spelling; no top-level domain looks like this.
@@ -59,6 +64,31 @@ def _header_tenant(request: RequestType) -> Optional[str]:
     return None
 
 
+@lru_cache(maxsize=8)
+def load_tenant_resolver(path: str) -> Callable[[Any], Optional[str]]:
+    """Import ``path``; raise ``ImproperlyConfigured`` naming TENANT_RESOLVER if unusable."""
+    try:
+        resolver = import_string(path)
+    except ImportError as exc:
+        raise ImproperlyConfigured(f"TENANT_RESOLVER {path!r} cannot be imported: {exc}") from exc
+    if not callable(resolver):
+        raise ImproperlyConfigured(f"TENANT_RESOLVER {path!r} is not callable")
+    return cast("Callable[[Any], Optional[str]]", resolver)
+
+
+def _resolver_tenant(request: RequestType, path: str) -> Optional[str]:
+    """Return the resolver's result if well-formed; None on error, None, or a bad value."""
+    resolver = load_tenant_resolver(path)
+    try:
+        value = resolver(request)
+    except Exception:  # noqa: BLE001 - a tenant lookup must never fail the request
+        logger.debug("TENANT_RESOLVER %s raised; ignoring", path, exc_info=True)
+        return None
+    if isinstance(value, str) and _TENANT_ID_RE.fullmatch(value):
+        return value
+    return None
+
+
 def resolve_tenant_id(request: RequestType) -> Optional[str]:
     tenant = getattr(request, "tenant", None)
     if tenant:
@@ -68,6 +98,13 @@ def resolve_tenant_id(request: RequestType) -> Optional[str]:
     header_tenant = _header_tenant(request)
     if header_tenant:
         return header_tenant
+    cfg = get_observe_kit_settings()
+    if cfg.tenant_resolver:
+        resolved = _resolver_tenant(request, cfg.tenant_resolver)
+        if resolved:
+            return resolved
+    if not cfg.tenant_from_host:
+        return None
     host = safe_get_host(request)
     if host and "." in host and not _is_ip_host(host):
         parts = host.split(".")

@@ -9,11 +9,12 @@ Allocated ids (each must stay unique; they are allocated out of file order):
 - E005: invalid ``CLASSIFY_UNRESOLVED_ROUTES``
 - E006: invalid ``EXCLUDE_PATHS`` entry
 - E007: unrecognised boolean setting
+- E008: ``TENANT_RESOLVER`` not importable or not callable
 - W001: token mode without a token
 - W002: multiprocess directory missing or not writable
 - W003: ``MIDDLEWARE`` order (misordered or missing observe_kit middleware)
 
-Next free: E008, W004.
+Next free: E009, W004.
 """
 
 from __future__ import annotations
@@ -83,6 +84,22 @@ def check_route_classification(app_configs: Any, **kwargs: Any) -> List[CheckMes
         get_classify_unresolved_routes()
     except RouteClassificationError as exc:
         return [Error(str(exc), hint="Use true or false.", id="observe_kit.E005")]
+    return []
+
+
+@register()  # type: ignore[untyped-decorator]
+def check_tenant_resolver(app_configs: Any, **kwargs: Any) -> List[CheckMessage]:
+    """Report an unimportable or non-callable ``TENANT_RESOLVER`` (``observe_kit.E008``)."""
+    from observe_kit.settings import get_observe_kit_settings
+    from observe_kit.tenant import load_tenant_resolver
+
+    try:
+        path = get_observe_kit_settings().tenant_resolver
+        if path:
+            load_tenant_resolver(path)
+    except ImproperlyConfigured as exc:
+        if "TENANT_RESOLVER" in str(exc):
+            return [Error(str(exc), hint="Set a dotted path to a callable.", id="observe_kit.E008")]
     return []
 
 

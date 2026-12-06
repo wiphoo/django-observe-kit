@@ -157,7 +157,7 @@ For the log handler that `init_tracing()` adds, **`handler.flush()`, `logging.sh
 
 ## Tenant IDs
 
-Observe Kit attaches a tenant ID to logs, spans, metric labels and audit rows. It is `request.tenant.id` if your code set `request.tenant` before Observe Kit reads it, otherwise the `X-Tenant-ID` header when you [trust it](https://github.com/wiphoo/django-observe-kit/blob/main/docs/configuration.md#request-handling), otherwise **the first label of the host name**:
+Observe Kit attaches a tenant ID to logs, spans, metric labels and audit rows. It is `request.tenant.id` if your code set `request.tenant` before Observe Kit reads it, otherwise the `X-Tenant-ID` header when you [trust it](https://github.com/wiphoo/django-observe-kit/blob/main/docs/configuration.md#request-handling), otherwise the result of your `TENANT_RESOLVER` callable (a dotted path, optional), otherwise **the first label of the host name** (turn this off with `TENANT_FROM_HOST=False`):
 
 - only if the host has three or more dot-separated labels (`acme.example.com` gives `acme`, but `example.co.uk` also gives `example`) and that label is not `www` or `localhost`;
 - never from an IP-address host;

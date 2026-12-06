@@ -12,6 +12,7 @@ All notable changes to this project will be documented in this file.
 
 - `observe_kit.checks.validate_middleware_order(middleware)`: public validator returning the list of problems, for tests (#324). The private `observe_kit.apps._validate_middleware_order` and `_CANONICAL_MIDDLEWARE_ORDER` remain as aliases for one release.
 - System check `observe_kit.W003` for misordered or missing observe_kit middleware (#324).
+- Settings `TENANT_FROM_HOST` (default `True`, so no behaviour change; `False` skips the Host-subdomain tenant) and `TENANT_RESOLVER` (dotted path to a `(request) -> Optional[str]` callable, used after `request.tenant` and the trusted header, before the Host step). An unimportable resolver is `observe_kit.E008` (#322).
 
 ## [0.3.1] - 2026-12-06
 
