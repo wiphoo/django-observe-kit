@@ -28,6 +28,7 @@ from dataclasses import replace
 from typing import Any, Callable, Dict, Optional, Tuple
 
 from django.db.models.query import QuerySet
+from django.http import HttpRequest
 
 from .conf import BODY_REDACTED, BODY_SECRET_KEYS, PII_SINK_LOGS, cgi_header_name
 from .pii_rules import PiiLevel, get_pii_config, sanitize_body
@@ -380,6 +381,29 @@ def sanitizing() -> bool:
     return get_pii_config().get_level(PII_SINK_LOGS) != PiiLevel.NONE
 
 
+def reduce_request_extra(record: logging.LogRecord) -> logging.LogRecord:
+    """Replace a ``request`` extra (Django sets it on every 4xx/5xx) by ``<METHOD path>``.
+
+    The request repr carries the query string. Done at every PII level, ``NONE`` included.
+    Anything that is not a request is left alone, and so is a record whose ``request`` cannot
+    be inspected. Never raises.
+    """
+    try:
+        value = record.__dict__.get("request")
+        value = getattr(value, "_request", value)  # a DRF ``Request`` wraps the Django one
+        if not isinstance(value, HttpRequest):
+            return record
+        try:
+            label = f"<{value.method} {value.path}>"
+        except Exception:  # noqa: BLE001
+            label = "<request>"
+        clean = copy.copy(record)
+        clean.__dict__["request"] = label
+        return clean
+    except Exception:  # noqa: BLE001 - never raise from inside logging
+        return record
+
+
 def sanitize_record(
     record: logging.LogRecord,
     format_exception: Callable[[Any], Any],
@@ -391,10 +415,12 @@ def sanitize_record(
     """Return a copy of ``record`` sanitized at the ``logs`` PII level. Never raises.
 
     ``level`` replaces the ``logs`` level; ``text_level`` replaces it for free text only.
-    ``record`` itself is returned at ``NONE``. ``scrubber_class`` changes how objects
-    are rendered (see :mod:`observe_kit.sentry.log_objects`).
+    At ``NONE`` the record is returned as it is, apart from a ``request`` extra, which is
+    reduced to ``<METHOD path>`` (on a copy) at every level.
+    ``scrubber_class`` changes how objects are rendered (see :mod:`observe_kit.sentry.log_objects`).
     """
     try:
+        record = reduce_request_extra(record)
         if level is None:
             level = get_pii_config().get_level(PII_SINK_LOGS)
         if level == PiiLevel.NONE:

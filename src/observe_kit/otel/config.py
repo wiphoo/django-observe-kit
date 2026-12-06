@@ -22,6 +22,7 @@ from ..context import get_request_context
 from ..log_sanitize import (
     LOG_RECORD_CORE_FIELDS,
     redacted_record,
+    reduce_request_extra,
     replace_surrogates,
     sanitize_record,
     sanitizing,
@@ -151,7 +152,7 @@ class _SafeOTelLogHandler(LoggingHandler):
         if _is_from_export(record) or _is_from_sentry_send(record):
             return
         if not sanitizing():
-            self._emit_coerced(record)
+            self._emit_coerced(reduce_request_extra(record))
             return
         try:
             clean = sanitize_record(

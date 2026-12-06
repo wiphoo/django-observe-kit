@@ -471,6 +471,54 @@ def test_querydict_extra_and_msg(outputs: Outputs, log: logging.Logger) -> None:
     assert {k: second[k] for k in expected} == expected
 
 
+def _request_extra_cases() -> list[Any]:
+    from django.test import AsyncRequestFactory, RequestFactory
+    from rest_framework.request import Request
+
+    query = {"token": "SENTINEL", "q": "plain"}
+    wsgi = RequestFactory().get("/missing/", query)
+    return [
+        pytest.param(wsgi, "<GET /missing/>", id="wsgi"),
+        pytest.param(AsyncRequestFactory().get("/missing/", query), "<GET /missing/>", id="asgi"),
+        pytest.param(Request(wsgi), "<GET /missing/>", id="drf"),
+        pytest.param(
+            RequestFactory().post("/missing/?q=plain", {"a": "b"}), "<POST /missing/>", id="post"
+        ),
+    ]
+
+
+@pytest.mark.parametrize("level", ["BASIC", "NONE"])
+@pytest.mark.parametrize(("request_obj", "label"), _request_extra_cases())
+def test_request_extra_is_method_and_path_only(
+    outputs: Outputs, log: logging.Logger, request_obj: Any, label: str, level: str
+) -> None:
+    set_pii_config(PiiConfig(levels={"logs": level}))
+    log.warning("Not Found: %s", "/missing/", extra={"request": request_obj, "status_code": 404})
+    assert outputs.lines(1)[0]["request"] == label
+    attrs = [dict(r.attributes) for r in outputs.otel_records()]
+    assert attrs
+    assert all(a["request"] == label for a in attrs)
+    for text in outputs.texts().values():
+        assert "?" not in text
+        assert "SENTINEL" not in text
+        assert "plain" not in text
+
+
+@pytest.mark.parametrize("value", ["plain-string", {"a": 1}])
+def test_non_request_request_extra_is_untouched(
+    outputs: Outputs, log: logging.Logger, value: Any
+) -> None:
+    log.info("hi", extra={"request": value})
+    assert outputs.lines(1)[0]["request"] == value
+
+
+def test_request_path_email_is_still_masked(outputs: Outputs, log: logging.Logger) -> None:
+    from django.test import RequestFactory
+
+    log.warning("x", extra={"request": RequestFactory().get(f"/u/{EMAIL}/")})
+    outputs.assert_clean(EMAIL)
+
+
 @pytest.mark.parametrize(
     ("release", "expected"),
     [
@@ -485,3 +533,66 @@ def test_querydict_extra_and_msg(outputs: Outputs, log: logging.Logger) -> None:
 )
 def test_major_minor_parses_release_strings(release: str, expected: tuple[int, int]) -> None:
     assert _major_minor(release) == expected
+
+
+class _Hostile:
+    """Looks like nothing; every attribute access fails."""
+
+    def __getattr__(self, name: str) -> Any:
+        raise RuntimeError(name)
+
+
+def _bare_record(**extra: Any) -> logging.LogRecord:
+    record = logging.LogRecord("n", 20, "p", 1, "m", None, None)
+    record.__dict__.update(extra)
+    return record
+
+
+def test_reduce_request_extra_never_raises_on_hostile_attribute_access() -> None:
+    from observe_kit.log_sanitize import reduce_request_extra
+
+    record = _bare_record(request=_Hostile())
+    assert reduce_request_extra(record) is record
+
+
+def test_reduce_request_extra_accepts_a_lazy_object() -> None:
+    from django.test import RequestFactory
+    from django.utils.functional import SimpleLazyObject
+
+    from observe_kit.log_sanitize import reduce_request_extra
+
+    lazy = SimpleLazyObject(lambda: RequestFactory().get("/x?token=SENTINEL"))
+    assert reduce_request_extra(_bare_record(request=lazy)).__dict__["request"] == "<GET /x>"
+
+
+def test_reduce_request_extra_falls_back_to_a_placeholder() -> None:
+    from django.http import HttpRequest
+
+    from observe_kit.log_sanitize import reduce_request_extra
+
+    class Broken(HttpRequest):
+        def __getattribute__(self, name: str) -> Any:
+            if name == "path":
+                raise RuntimeError("boom")
+            return super().__getattribute__(name)
+
+    assert reduce_request_extra(_bare_record(request=Broken())).__dict__["request"] == "<request>"
+
+
+def test_reduce_request_extra_leaves_exc_info_and_original_record_alone() -> None:
+    import sys
+
+    from django.test import RequestFactory
+
+    from observe_kit.log_sanitize import reduce_request_extra
+
+    try:
+        raise ValueError("x")
+    except ValueError:
+        exc_info = sys.exc_info()
+    request = RequestFactory().get("/x?a=b")
+    record = _bare_record(request=request)
+    record.exc_info = exc_info
+    clean = reduce_request_extra(record)
+    assert clean.exc_info == exc_info
+    assert record.__dict__["request"] is request
