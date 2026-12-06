@@ -70,7 +70,7 @@ from ..pii_rules import is_databag_key as _pii_is_databag_key
 from .scrub.bare_credentials import redact_bare_credentials
 from .scrub.constants import REDACTED
 from .scrub.decode import bounded_unquote as _bounded_unquote
-from .scrub.decode import decode_scan, still_encoded, unquote_n
+from .scrub.decode import decode_or_none, decode_scan, scan_exhausted, unquote_n
 from .scrub.emails import _dedupe_masked_key, _mask_email_key, _mask_emails, _mask_emails_in_leaves
 from .scrub.locate import _USERINFO_SLASHES_RE as _NESTED_USERINFO_RE
 from .scrub.locate import (
@@ -330,8 +330,8 @@ def _scrub_masked_field_result(key_lower: str, original: Any, scrubbed: Any, opt
 
 
 def _fragment_carries_pii(fragment: str) -> bool:
-    decoded, exhausted = _bounded_unquote(fragment)
-    return exhausted or "=" in decoded or "@" in decoded
+    decoded = decode_or_none(fragment)
+    return decoded is None or "=" in decoded or "@" in decoded
 
 
 def _is_sha256_hex(value: Any) -> bool:
@@ -438,8 +438,8 @@ def _repair_url(value: str) -> Optional[str]:
     the decode cap is exhausted or either form is unparseable (the caller redacts
     the value wholesale).
     """
-    decoded, exhausted = _bounded_unquote(value)
-    if exhausted:
+    decoded = decode_or_none(value)
+    if decoded is None:
         return None
     if decoded == value:
         return value
@@ -616,7 +616,7 @@ def _outer_scrub_handles(raw: str) -> bool:
     if matched:
         return True
     if capped:
-        return still_encoded(decoded)  # exhausted: the outer scrub redacts it
+        return scan_exhausted(decoded, capped)  # exhausted: the outer scrub redacts it
     return _prefixed_url_split(decoded) is not None
 
 
@@ -667,7 +667,7 @@ def _scrub_url_if_carries(value: str, opts: _PiiOpts, depth: int = 0) -> Optiona
         if _value_carries_url(decoded):
             return _scrub_urlish_value(decoded, opts, depth)
         return _scrub_leading_query(decoded, opts, depth)
-    if capped and still_encoded(decoded):
+    if scan_exhausted(decoded, capped):
         return _REDACTED
     # Only once fully decoded: a prefixed nested URL (``redirect:/search?…``) —
     # trying it earlier would scrub just the tail of a still-encoded value.
@@ -756,8 +756,7 @@ def _rule_key(key: str) -> Optional[str]:
     """
     if "%" not in key:
         return key
-    decoded, exhausted = _bounded_unquote(key)
-    return None if exhausted else decoded
+    return decode_or_none(key)
 
 
 def _apply_key_rules(key: Any, rule_key: Any, value: Any, opts: _PiiOpts) -> Tuple[bool, Any]:
@@ -947,8 +946,8 @@ def _scrub_url(url: str, opts: _PiiOpts, depth: int = 0) -> str:
     if "@" in netloc:  # strip user:password@, keep host[:port] as written
         netloc = f"{_REDACTED}@{netloc.rsplit('@', 1)[1]}"
     elif "%" in netloc:  # encoded ``%40`` userinfo — decode only when encoded
-        decoded_netloc, exhausted = _bounded_unquote(netloc)
-        if exhausted:
+        decoded_netloc = decode_or_none(netloc)
+        if decoded_netloc is None:
             netloc = _REDACTED
         elif "@" in decoded_netloc:
             netloc = f"{_REDACTED}@{decoded_netloc.rsplit('@', 1)[1]}"
@@ -1981,11 +1980,11 @@ def _scrub_hidden_encoded_urls(
         )
 
     def _scrub_candidate(candidate: str, ws: str = "split") -> str:
-        decoded, exhausted = _bounded_unquote(candidate)
+        decoded = decode_or_none(candidate)
+        if decoded is None:
+            return _REDACTED
         if decoded == candidate:
             return candidate
-        if exhausted:
-            return _REDACTED
         # Encoded whitespace (``%3Fphone%3D…%20HTTP/1.1``) glues prose onto the URL
         # token, which then isn't recognised as a URL as a whole: scrub per token.
         # Inside a visible URL the outer pass must keep the query boundaries, so a
@@ -2161,8 +2160,8 @@ def _scrub_encoded_pair_queries(text: str, opts: _PiiOpts, depth: int) -> str:
         while end < len(text) and not (text[end].isspace() or text[end] in _TEXT_QUERY_RUN_STOPS):
             end += 1
         run = text[start + 1 : end]
-        decoded, exhausted = _bounded_unquote(run) if "=" not in run else (run, False)
-        if decoded != run and (exhausted or "=" in decoded):
+        decoded = decode_or_none(run) if "=" not in run else run
+        if decoded != run and (decoded is None or "=" in decoded):
             new = _scrub_query_string(run, opts, depth)
             if parse_qsl(new, keep_blank_values=True) != parse_qsl(run, keep_blank_values=True):
                 out += (text[pos : start + 1], new)

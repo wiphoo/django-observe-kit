@@ -24,7 +24,7 @@ from ...pii_rules import (
 from .constants import REDACTED as _REDACTED
 from .constants import WS_SPLIT_RE as _WS_SPLIT_RE
 from .decode import MAX_DECODE_PASSES as _MAX_NESTED_URL_DECODE_PASSES
-from .decode import bounded_unquote as _bounded_unquote
+from .decode import decode_or_none as _decode_or_none
 from .decode import decode_until as _decode_until
 
 _UNMASKED_AT_RE = re.compile(r"(?<!\*\*\*)(?<!\[Filtered\])@")
@@ -161,14 +161,14 @@ def _mask_emails(value: Any, redact_on_exhaust: bool = True) -> Any:
         # marker) or a matching address; ``%40`` is covered because full decoding
         # turns it into ``@`` — or the decode cap is hit while still changing (a
         # deeper email the bounded passes couldn't reach).
-        decoded, exhausted = _bounded_unquote(encoded)
-        if exhausted:
+        fully_decoded = _decode_or_none(encoded)
+        if fully_decoded is None:
             return _REDACTED if redact_on_exhaust else _mask_emails_basic(value)
         # Runs even when another address was already masked, so a second deeper
         # encoded address can't hide behind it. The mask marker ``x***@dom`` is
         # excluded by the lookbehind so masked values with benign ``%25`` stay.
-        if _UNMASKED_AT_RE.search(decoded) or (
-            contains_email(decoded) or contains_encoded_email(decoded)
+        if _UNMASKED_AT_RE.search(fully_decoded) or (
+            contains_email(fully_decoded) or contains_encoded_email(fully_decoded)
         ):
             return _REDACTED if redact_on_exhaust else _mask_emails_basic(value)
         return encoded
