@@ -3,7 +3,6 @@
 from unittest.mock import MagicMock, Mock, patch
 
 import pytest
-from django.core.exceptions import DisallowedHost
 from django.http import HttpResponse
 from django.test import RequestFactory, override_settings
 from opentelemetry.trace import Status, StatusCode
@@ -122,7 +121,7 @@ def test_process_request_exits_span_context_manager_on_setup_error(
     mock_tracer.start_as_current_span.return_value = mock_context_manager
 
     with patch("observe_kit.otel.middleware.trace.get_tracer", return_value=mock_tracer):
-        with patch.object(request, "get_host", side_effect=DisallowedHost("bad host")):
+        with patch.object(request, "get_host", side_effect=RuntimeError("boom")):
             with patch("observe_kit.otel.middleware.logger") as mock_logger:
                 middleware.process_request(request)
 

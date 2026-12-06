@@ -3,6 +3,8 @@ from __future__ import annotations
 import re
 from typing import TYPE_CHECKING, Optional, TypeAlias
 
+from django.core.exceptions import DisallowedHost
+
 from .proxies import is_trusted_peer
 from .settings import get_observe_kit_settings
 
@@ -17,6 +19,20 @@ else:
 _TENANT_ID_RE = re.compile(r"[A-Za-z0-9._:-]{1,128}")  # 128 = AuditLog.tenant_id max_length
 # Decimal or hex, as in the last part of any IPv4 spelling; no top-level domain looks like this.
 _NUMERIC_LABEL_RE = re.compile(r"[0-9]+|0[xX][0-9a-fA-F]*")
+
+
+def safe_get_host(request: RequestType) -> Optional[str]:
+    """Return ``request.get_host()``, or None when the Host is rejected (``DisallowedHost``).
+
+    The kit reads the host ahead of ``CommonMiddleware``; a rejected Host is Django's to
+    report, so it is skipped here without logging. Other errors still propagate.
+    """
+    if not hasattr(request, "get_host"):
+        return None
+    try:
+        return str(request.get_host())
+    except DisallowedHost:
+        return None
 
 
 def _is_ip_host(host: str) -> bool:
@@ -52,7 +68,7 @@ def resolve_tenant_id(request: RequestType) -> Optional[str]:
     header_tenant = _header_tenant(request)
     if header_tenant:
         return header_tenant
-    host = request.get_host() if hasattr(request, "get_host") else None
+    host = safe_get_host(request)
     if host and "." in host and not _is_ip_host(host):
         parts = host.split(".")
         # Only treat as subdomain if there are at least 3 parts (subdomain.domain.tld)

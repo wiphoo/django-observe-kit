@@ -18,6 +18,7 @@ from ..context import get_request_context, reset_request_context, set_request_co
 from ..paths import matcher_for_signal
 from ..pii_rules import PiiLevel, effective_sets, get_pii_config, sanitize_mapping
 from ..settings import get_observe_kit_settings
+from ..tenant import safe_get_host
 from .config import SpanNamer, enrich_span
 from .sanitize import (
     record_context_exit_exception,
@@ -258,8 +259,9 @@ class TraceContextMiddleware(MiddlewareMixin):
             span.set_attribute("url.scheme", scrub_span_value(request.scheme))
             # Also set http.scheme for consistency (OTel semantic convention)
             span.set_attribute("http.scheme", scrub_span_value(request.scheme))
-            if request.get_host():
-                host = scrub_span_value(request.get_host())
+            raw_host = safe_get_host(request)  # None for a rejected Host: attributes omitted
+            if raw_host:
+                host = scrub_span_value(raw_host)
                 span.set_attribute("server.address", host)
                 # Also set http.host for consistency (OTel semantic convention)
                 span.set_attribute("http.host", host)
