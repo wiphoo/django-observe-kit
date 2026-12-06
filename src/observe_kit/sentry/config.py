@@ -3329,6 +3329,13 @@ def init_sentry(
         log_records = LogRecordIntegration(pii_level)
         integrations.append(log_records)
         before_breadcrumb = log_records.before_breadcrumb
+    else:
+        # Nothing else is scrubbed at NONE, but the request repr carries the query string.
+        from .logs import RequestExtraIntegration
+
+        request_extra = RequestExtraIntegration()
+        integrations.append(request_extra)
+        before_breadcrumb = request_extra.before_breadcrumb
 
     sentry_sdk.init(
         dsn=dsn,

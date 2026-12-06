@@ -513,3 +513,22 @@ def test_objects_that_log_while_rendered_do_not_recurse(sentry: Sentry) -> None:
 
     assert 0 < len(renders) < 20
     _assert_clean(sentry.payload)
+
+
+@pytest.mark.parametrize("level", [PiiLevel.NONE, PiiLevel.BASIC])
+def test_request_extra_is_method_and_path_only_in_sentry(sentry: Sentry, level: PiiLevel) -> None:
+    sentry.init(level)
+    request = RequestFactory().get("/cb", {"token": QUERY, "q": "plain"})
+
+    LOGGER.error("Not Found: %s", "/cb", extra={"request": request, "status_code": 404})
+    event = sentry.send()
+    crumbs = [c for c in event["breadcrumbs"]["values"] if c.get("category") == NAME]
+    first = sentry.transport.events[0]
+
+    assert first["extra"]["request"] == "<GET /cb>"
+    assert crumbs[0]["data"]["request"] == "<GET /cb>"
+    assert first["extra"]["status_code"] == 404
+    for text in (json.dumps(first["extra"]), json.dumps(crumbs)):
+        assert "?" not in text
+        assert "plain" not in text
+        assert QUERY not in text

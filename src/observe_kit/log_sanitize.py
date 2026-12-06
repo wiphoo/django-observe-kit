@@ -385,19 +385,23 @@ def reduce_request_extra(record: logging.LogRecord) -> logging.LogRecord:
     """Replace a ``request`` extra (Django sets it on every 4xx/5xx) by ``<METHOD path>``.
 
     The request repr carries the query string. Done at every PII level, ``NONE`` included.
-    Anything that is not a request is left alone. Never raises.
+    Anything that is not a request is left alone, and so is a record whose ``request`` cannot
+    be inspected. Never raises.
     """
-    value = record.__dict__.get("request")
-    value = getattr(value, "_request", value)  # a DRF ``Request`` wraps the Django one
-    if not isinstance(value, HttpRequest):
-        return record
     try:
-        label = f"<{value.method} {value.path}>"
+        value = record.__dict__.get("request")
+        value = getattr(value, "_request", value)  # a DRF ``Request`` wraps the Django one
+        if not isinstance(value, HttpRequest):
+            return record
+        try:
+            label = f"<{value.method} {value.path}>"
+        except Exception:  # noqa: BLE001
+            label = "<request>"
+        clean = copy.copy(record)
+        clean.__dict__["request"] = label
+        return clean
     except Exception:  # noqa: BLE001 - never raise from inside logging
-        label = "<request>"
-    clean = copy.copy(record)
-    clean.__dict__["request"] = label
-    return clean
+        return record
 
 
 def sanitize_record(
@@ -411,7 +415,8 @@ def sanitize_record(
     """Return a copy of ``record`` sanitized at the ``logs`` PII level. Never raises.
 
     ``level`` replaces the ``logs`` level; ``text_level`` replaces it for free text only.
-    ``record`` itself is returned at ``NONE``, except that a ``request`` extra is reduced.
+    At ``NONE`` the record is returned as it is, apart from a ``request`` extra, which is
+    reduced to ``<METHOD path>`` (on a copy) at every level.
     ``scrubber_class`` changes how objects are rendered (see :mod:`observe_kit.sentry.log_objects`).
     """
     try:

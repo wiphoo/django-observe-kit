@@ -35,7 +35,12 @@ from sentry_sdk.integrations.logging import ignore_logger
 from sentry_sdk.scope import add_global_event_processor
 
 from ..conf import BODY_REDACTED, PII_SINK_LOGS
-from ..log_sanitize import LOG_RECORD_CORE_FIELDS, sanitize_record, sanitize_template_and_args
+from ..log_sanitize import (
+    LOG_RECORD_CORE_FIELDS,
+    reduce_request_extra,
+    sanitize_record,
+    sanitize_template_and_args,
+)
 from ..pii_rules import PiiLevel, get_pii_config, marked_digests
 from .log_objects import SentryScrubber, breadcrumb_levels, event_levels, sdk_drift
 
@@ -156,3 +161,39 @@ def _process_event(event: Any, hint: Any) -> Any:
         return event
     except BaseException:  # noqa: BLE001 - drop the event, never send it raw
         return None
+
+
+class RequestExtraIntegration(Integration):
+    """At Sentry ``NONE``: only reduce a ``request`` extra to ``<METHOD path>``.
+
+    The SDK would otherwise send the request repr, which includes the query string,
+    in event ``extra`` and breadcrumb ``data``. Nothing else is scrubbed here.
+    """
+
+    identifier = "observe_kit_request_extra"
+
+    @staticmethod
+    def setup_once() -> None:
+        add_global_event_processor(_reduce_event_request)
+
+    @staticmethod
+    def before_breadcrumb(crumb: Dict[str, Any], hint: Dict[str, Any]) -> Optional[Dict[str, Any]]:
+        try:
+            _reduce_in(crumb.get("data"), hint.get("log_record"))
+        except Exception:  # noqa: BLE001 - never raise; the crumb is kept unchanged
+            pass
+        return crumb
+
+
+def _reduce_in(target: Any, record: Optional[logging.LogRecord]) -> None:
+    if record is not None and isinstance(target, dict) and "request" in target:
+        target["request"] = reduce_request_extra(record).__dict__.get("request", target["request"])
+
+
+def _reduce_event_request(event: Any, hint: Any) -> Any:
+    try:
+        if sentry_sdk.get_client().get_integration(RequestExtraIntegration) is not None:
+            _reduce_in(event.get("extra"), hint.get("log_record"))
+    except Exception:  # noqa: BLE001 - never raise; the event is kept unchanged
+        pass
+    return event
