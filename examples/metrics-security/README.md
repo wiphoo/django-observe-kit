@@ -7,7 +7,7 @@ This example shows:
 - unauthenticated development metrics
 - token-protected metrics
 - staff-only metrics
-- production warning when metrics are exposed without auth
+- a log notice (not a warning), emitted only when `METRICS_AUTH` is left unset and `DEBUG` is off
 
 ## Run
 

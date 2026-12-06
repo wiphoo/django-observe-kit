@@ -4,7 +4,6 @@ import hmac
 import logging
 import os
 import threading
-import warnings
 from typing import TYPE_CHECKING, Any, Callable, Mapping, NamedTuple, Optional
 
 from prometheus_client import CONTENT_TYPE_LATEST, Counter, Gauge, Histogram, generate_latest
@@ -272,6 +271,7 @@ def observe_request(
     histograms.db_time.labels(route_label, tenant_label).observe(db_time_seconds)
 
 
+# Unlocked once-per-process flag: a race may log the notice twice (benign).
 _UNAUTH_WARNING_EMITTED = False
 
 
@@ -281,7 +281,7 @@ def _reset_unauth_warning_for_tests() -> None:
     _UNAUTH_WARNING_EMITTED = False
 
 
-def _maybe_warn_unauthenticated() -> None:
+def _maybe_warn_unauthenticated(cfg: Any) -> None:
     global _UNAUTH_WARNING_EMITTED
     if _UNAUTH_WARNING_EMITTED:
         return
@@ -293,13 +293,14 @@ def _maybe_warn_unauthenticated() -> None:
         debug = False
     if debug:
         return
+    if cfg.metrics_auth_explicit:
+        return
     _UNAUTH_WARNING_EMITTED = True
-    warnings.warn(
+    logger.warning(
         "observe_kit /metrics endpoint is exposed without authentication "
-        "(OBSERVE_KIT['METRICS_AUTH'] == 'none') while DEBUG is False. "
-        "Set METRICS_AUTH to 'staff' or 'token' to prevent information disclosure.",
-        RuntimeWarning,
-        stacklevel=2,
+        "(METRICS_AUTH defaults to 'none') while DEBUG is False. Set METRICS_AUTH to "
+        "'staff' or 'token' to prevent information disclosure, or set it to 'none' "
+        "explicitly to silence this notice."
     )
 
 
@@ -317,7 +318,7 @@ def _check_metrics_auth(request: Any) -> Optional[Any]:
     mode = cfg.metrics_auth
 
     if mode == "none":
-        _maybe_warn_unauthenticated()
+        _maybe_warn_unauthenticated(cfg)
         return None
 
     if mode == "staff":
