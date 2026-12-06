@@ -4,6 +4,15 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+## [0.3.1] - 2026-12-06
+
+### Upgrade notes
+
+- **Trace ids now appear when tracing is off (#317).** `X-Trace-Id`, `trace_id` in logs and the Sentry `otel.trace_id` tag are now present even when tracing is not configured. The ids are random per request, exported nowhere and not propagated. Do not use their presence to detect whether tracing is on. With `OTEL_SDK_DISABLED=true` there is still no trace id.
+- **The unauthenticated `/metrics` notice is now a log record, not a `RuntimeWarning` (#323).** It is emitted on the `observe_kit.metrics.prometheus` logger. Update `-W error::RuntimeWarning`, `filterwarnings` entries and `pytest.warns` checks that looked for it. An explicit `METRICS_AUTH=none` is silent.
+- **The `request` log extra no longer carries the query string (#316).** This holds at every PII level, including Sentry.
+- **Additions:** the JSON log field `ts` (part of #321) and the setting `SPAN_INCLUDE_QUERY` (default `True`, so spans keep the query unless it is set to `False`) (#319). An invalid `LOG_LEVEL` now falls back to `INFO` with a warning instead of leaving no handler (#318).
+
 ### Added
 
 - `SPAN_INCLUDE_QUERY` setting (env `OBSERVE_KIT_SPAN_INCLUDE_QUERY`, default `True`, so behaviour is unchanged). Set it to `False` to keep the span `http.target` attribute to the scrubbed request path with no query string (#319). Unrecognised values are rejected like the other boolean settings (`observe_kit.E007`).
