@@ -57,6 +57,15 @@ def test_span_is_created_without_host_attributes(caplog: pytest.LogCaptureFixtur
     assert not [r for r in caplog.records if r.levelno >= logging.WARNING]
 
 
+def test_rejected_host_pii_is_not_on_the_span() -> None:
+    middleware = TraceContextMiddleware(Mock(return_value=HttpResponse()))
+    request = RequestFactory().get("/x/", HTTP_HOST="alice@corp.example")
+    middleware.process_request(request)
+    span = request._observe_kit_span  # type: ignore[attr-defined]
+    assert "alice" not in repr(dict(span.attributes))
+    middleware.process_response(request, HttpResponse())
+
+
 _STACK = [
     "observe_kit.otel.middleware.TraceContextMiddleware",
     "observe_kit.logging.middleware.RequestLoggingMiddleware",

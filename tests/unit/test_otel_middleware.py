@@ -419,7 +419,7 @@ def no_provider() -> Iterator[None]:
     """Make the middleware see the API's placeholder tracer, whatever other tests installed."""
     from opentelemetry import trace
 
-    placeholder = trace.ProxyTracerProvider().get_tracer("x")
+    placeholder = trace.ProxyTracer("x")  # always a ProxyTracer, even if a provider is installed
     with patch("observe_kit.otel.middleware.trace.get_tracer", return_value=placeholder):
         yield
 
@@ -454,6 +454,8 @@ def test_no_provider_leaves_global_provider_untouched(
     before = trace.get_tracer_provider()
     middleware = TraceContextMiddleware(mock_get_response)
     request = request_factory.get("/test/")
-    middleware.process_request(request)
-    middleware.process_response(request, HttpResponse())
+    with patch.object(trace, "set_tracer_provider", wraps=trace.set_tracer_provider) as spy:
+        middleware.process_request(request)
+        middleware.process_response(request, HttpResponse())
+    spy.assert_not_called()
     assert trace.get_tracer_provider() is before
