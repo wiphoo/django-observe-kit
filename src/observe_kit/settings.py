@@ -266,6 +266,9 @@ class ObserveKitSettings:
     exclude_paths_metrics: Tuple[object, ...] = ()
     """Raw extra entries for Prometheus metrics only (added to :attr:`exclude_paths`)."""
 
+    metrics_auth_explicit: bool = False
+    """True when ``METRICS_AUTH`` was set (dict key or env var) rather than defaulted."""
+
     @property
     def effective_pii_levels(self) -> Dict[str, str]:
         """Per-sink PII levels, expanding the global level when pii_levels is None."""
@@ -426,6 +429,9 @@ def get_observe_kit_settings() -> ObserveKitSettings:
         )
 
     raw_metrics_token = _get("METRICS_TOKEN", "OBSERVE_KIT_METRICS_TOKEN", None)
+    metrics_auth_explicit = "METRICS_AUTH" in user_config or (
+        os.environ.get("OBSERVE_KIT_METRICS_AUTH") is not None
+    )
     metrics_token = str(raw_metrics_token) if raw_metrics_token else None
 
     return ObserveKitSettings(
@@ -447,6 +453,7 @@ def get_observe_kit_settings() -> ObserveKitSettings:
         trusted_proxies=trusted_proxies,
         otel_sample_rate=otel_sample_rate,
         metrics_auth=metrics_auth,
+        metrics_auth_explicit=metrics_auth_explicit,
         metrics_token=metrics_token,
         trust_incoming_trace_context=trust_incoming_trace_context,
         trusted_trace_sources=trusted_trace_sources,

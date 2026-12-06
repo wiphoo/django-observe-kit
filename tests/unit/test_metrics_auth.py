@@ -106,18 +106,36 @@ def test_none_mode_returns_200_under_debug_without_warning(rf: RequestFactory) -
     assert not any(issubclass(w.category, RuntimeWarning) for w in captured)
 
 
-@override_settings(OBSERVE_KIT={"METRICS_AUTH": "none"}, DEBUG=False)
-def test_none_mode_emits_runtime_warning_once_in_production(rf: RequestFactory) -> None:
+@override_settings(OBSERVE_KIT={}, DEBUG=False)
+def test_default_none_logs_one_structured_notice_no_runtime_warning(
+    rf: RequestFactory, caplog: pytest.LogCaptureFixture
+) -> None:
     view = metrics_view.as_view()
     with warnings.catch_warnings(record=True) as captured:
         warnings.simplefilter("always")
-        view(rf.get("/metrics"))
-        view(rf.get("/metrics"))
-        view(rf.get("/metrics"))
-    runtime_warnings = [w for w in captured if issubclass(w.category, RuntimeWarning)]
-    # Filter to the "/metrics is exposed" warning (not the settings-parse one).
-    exposure = [w for w in runtime_warnings if "without authentication" in str(w.message)]
-    assert len(exposure) == 1
+        with caplog.at_level("WARNING", logger="observe_kit.metrics.prometheus"):
+            for _ in range(3):
+                view(rf.get("/metrics"))
+    assert not any(issubclass(w.category, RuntimeWarning) for w in captured)
+    notices = [r for r in caplog.records if "without authentication" in r.getMessage()]
+    assert len(notices) == 1
+
+
+@override_settings(OBSERVE_KIT={"METRICS_AUTH": "none"}, DEBUG=False)
+def test_explicit_none_is_quiet(rf: RequestFactory, caplog: pytest.LogCaptureFixture) -> None:
+    with caplog.at_level("DEBUG", logger="observe_kit.metrics.prometheus"):
+        assert metrics_view.as_view()(rf.get("/metrics")).status_code == 200
+    assert not [r for r in caplog.records if "without authentication" in r.getMessage()]
+
+
+def test_explicit_none_via_env_is_quiet(
+    rf: RequestFactory, caplog: pytest.LogCaptureFixture, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setenv("OBSERVE_KIT_METRICS_AUTH", "none")
+    with override_settings(OBSERVE_KIT={}, DEBUG=False):
+        with caplog.at_level("DEBUG", logger="observe_kit.metrics.prometheus"):
+            metrics_view.as_view()(rf.get("/metrics"))
+    assert not [r for r in caplog.records if "without authentication" in r.getMessage()]
 
 
 # ---------------------------------------------------------------------------
