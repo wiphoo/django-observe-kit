@@ -281,3 +281,27 @@ def test_fused_walk_matches_recorded_corpus() -> None:
     assert seen == _load()["corpus"], (
         "regenerate on a commit that still has _fused_reference (see docstring)"
     )
+
+
+@pytest.mark.parametrize("masked", [False, True], ids=["no-mask", "mask-remote_addr"])
+@pytest.mark.parametrize("level", [BASIC, SENSITIVE], ids=["basic", "sensitive"])
+def test_hash_ip_fields_after_fold_unchanged(level: PiiLevel, masked: bool) -> None:
+    ip = "192.0.2.1"
+    event = {
+        "request": {"env": {"REMOTE_ADDR": ip}, "headers": {b"X-Real-IP": ip.encode()}},
+        "user": {"ip_address": ip},
+    }
+    out = scrub(event, level, extra_mask=frozenset({"remote_addr"}) if masked else None)
+    got = (
+        out["request"]["env"]["REMOTE_ADDR"],
+        out["request"]["headers"],
+        out["user"]["ip_address"],
+    )
+    h = _hash(ip)
+    if level is BASIC:
+        assert h not in repr(got)
+        return
+    assert got[1] == {"X-Real-IP": h}
+    assert got[2] == h
+    # mask names are lower-cased DB names ("REMOTE_ADDR" would not match); a mask wins here only
+    assert (got[0] != h) is masked
