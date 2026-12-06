@@ -432,7 +432,7 @@ def get_observe_kit_settings() -> ObserveKitSettings:
         configured=configured,
         service_name=_get("SERVICE_NAME", "OTEL_SERVICE_NAME") or None,  # type: ignore[arg-type]
         otel_endpoint=_get("OTEL_ENDPOINT", "OTEL_EXPORTER_OTLP_ENDPOINT") or None,  # type: ignore[arg-type]
-        log_level=str(_get("LOG_LEVEL", "LOG_LEVEL", "INFO")).upper(),
+        log_level=str(_get("LOG_LEVEL", "LOG_LEVEL", "INFO")).strip().upper() or "INFO",
         pii_level=str(_get("PII_LEVEL", default="BASIC")).upper(),
         pii_levels=pii_levels if isinstance(pii_levels, dict) else None,
         sentry_dsn=_get("SENTRY_DSN", "SENTRY_DSN") or None,  # type: ignore[arg-type]

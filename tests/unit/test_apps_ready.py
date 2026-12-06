@@ -268,3 +268,22 @@ def test_ready_raises_on_invalid_boolean_setting() -> None:
     with override_settings(OBSERVE_KIT={"METRICS_IN_PROGRESS": "ture"}):
         with pytest.raises(ImproperlyConfigured, match="METRICS_IN_PROGRESS"):
             ObserveKitConfig.create("observe_kit").ready()
+
+
+@pytest.mark.parametrize("bad", ["verbose", "", "  ", "42"])
+def test_ready_invalid_log_level_falls_back_to_info_with_warning(
+    bad: str, caplog: pytest.LogCaptureFixture
+) -> None:
+    from observe_kit.settings import get_observe_kit_settings
+
+    with patch.dict("os.environ", {"LOG_LEVEL": bad}):
+        with patch("django.conf.settings.OBSERVE_KIT", {}, create=True):
+            cfg = get_observe_kit_settings()
+    with caplog.at_level("WARNING", logger="observe_kit.apps"):
+        mock_log, _, _ = _run_ready(cfg)
+    assert mock_log.call_args.kwargs["level"] == "INFO"
+    msgs = [r.getMessage() for r in caplog.records if "LOG_LEVEL" in r.getMessage()]
+    if bad.strip():
+        assert len(msgs) == 1 and bad not in msgs[0] and "str" in msgs[0]
+    else:
+        assert not msgs  # empty counts as unset: default INFO, no warning
