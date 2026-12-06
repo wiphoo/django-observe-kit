@@ -471,6 +471,54 @@ def test_querydict_extra_and_msg(outputs: Outputs, log: logging.Logger) -> None:
     assert {k: second[k] for k in expected} == expected
 
 
+def _request_extra_cases() -> list[Any]:
+    from django.test import AsyncRequestFactory, RequestFactory
+    from rest_framework.request import Request
+
+    query = {"token": "SENTINEL", "q": "plain"}
+    wsgi = RequestFactory().get("/missing/", query)
+    return [
+        pytest.param(wsgi, "<GET /missing/>", id="wsgi"),
+        pytest.param(AsyncRequestFactory().get("/missing/", query), "<GET /missing/>", id="asgi"),
+        pytest.param(Request(wsgi), "<GET /missing/>", id="drf"),
+        pytest.param(
+            RequestFactory().post("/missing/?q=plain", {"a": "b"}), "<POST /missing/>", id="post"
+        ),
+    ]
+
+
+@pytest.mark.parametrize("level", ["BASIC", "NONE"])
+@pytest.mark.parametrize(("request_obj", "label"), _request_extra_cases())
+def test_request_extra_is_method_and_path_only(
+    outputs: Outputs, log: logging.Logger, request_obj: Any, label: str, level: str
+) -> None:
+    set_pii_config(PiiConfig(levels={"logs": level}))
+    log.warning("Not Found: %s", "/missing/", extra={"request": request_obj, "status_code": 404})
+    assert outputs.lines(1)[0]["request"] == label
+    attrs = [dict(r.attributes) for r in outputs.otel_records()]
+    assert attrs
+    assert all(a["request"] == label for a in attrs)
+    for text in outputs.texts().values():
+        assert "?" not in text
+        assert "SENTINEL" not in text
+        assert "plain" not in text
+
+
+@pytest.mark.parametrize("value", ["plain-string", {"a": 1}])
+def test_non_request_request_extra_is_untouched(
+    outputs: Outputs, log: logging.Logger, value: Any
+) -> None:
+    log.info("hi", extra={"request": value})
+    assert outputs.lines(1)[0]["request"] == value
+
+
+def test_request_path_email_is_still_masked(outputs: Outputs, log: logging.Logger) -> None:
+    from django.test import RequestFactory
+
+    log.warning("x", extra={"request": RequestFactory().get(f"/u/{EMAIL}/")})
+    outputs.assert_clean(EMAIL)
+
+
 @pytest.mark.parametrize(
     ("release", "expected"),
     [
