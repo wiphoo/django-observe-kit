@@ -126,7 +126,29 @@ def test_golden_event_with_unclean_keys_not_held(variant: str) -> None:
         "breadcrumbs": {"values": [{**bad, "data": dict(body)}]},
         "exception": {"values": [{"stacktrace": {"frames": [{**bad, "vars": dict(body)}]}}]},
     }
+    probe = copy.deepcopy(event)  # scrub_event mutates in place, so copy before scrubbing
     _cell(f"unclean:{variant}", scrub(event, level, hsh, mask))
+
+    # The bad-key parents are not held (multi-pass path); a clean sibling parent still is.
+    clean_span = {"data": dict(body)}
+    clean_crumb = {"data": dict(body)}
+    clean_frame = {"vars": dict(body)}
+    probe["spans"].append(clean_span)
+    probe["breadcrumbs"]["values"].append(clean_crumb)
+    probe["exception"]["values"][0]["stacktrace"]["frames"].append(clean_frame)
+    _, _, content = config._build_opts(level, "salt", None, mask, hsh)
+    config._hold_fusable(probe, content)
+    for unheld in (
+        probe["extra"],
+        probe["contexts"],
+        probe["user"],
+        probe["spans"][0]["data"],
+        probe["breadcrumbs"]["values"][0]["data"],
+        probe["exception"]["values"][0]["stacktrace"]["frames"][0]["vars"],
+    ):
+        assert unheld is not config._HELD
+    for held in (clean_span["data"], clean_crumb["data"], clean_frame["vars"]):
+        assert held is config._HELD
 
 
 def _canon(o: Any) -> str:
@@ -208,15 +230,21 @@ _SETS = st.none() | st.frozensets(
 def test_fused_walk_matches_recorded_corpus() -> None:
     """Frozen oracle: ``_fused_walk`` output per Hypothesis example equals the recorded hash.
 
-    The hashes were recorded from the multi-pass ``_fused_reference`` over the same strategies
-    as ``test_fused_walk_equals_multi_pass_reference``, so the single-walk refactor can drop
-    the reference and still be held to it. The example sequence depends on the pinned
-    Hypothesis version and ``derandomize=True``; if an upgrade changes it, regenerate on a
-    commit that still has ``_fused_reference`` and ``test_..._equals_multi_pass_reference``::
+    The hashes were recorded from ``_fused_walk`` while it was proven equal to the multi-pass
+    ``_fused_reference`` (``test_fused_walk_equals_multi_pass_reference`` passed on the commit
+    that recorded them, 2026-12-06, branch ``test/100-s0-safety-net``), so the single-walk
+    refactor can drop the reference and still be held to it. The strategies mirror that test
+    except the frozenset one, which is int-only: string set order varies with PYTHONHASHSEED.
+
+    The example sequence depends on the pinned Hypothesis version, ``derandomize=True`` and
+    the SOURCE of ``run()`` (Hypothesis seeds from it), hence ``run()`` only collects examples
+    and must not be edited. If an upgrade changes the sequence, regenerate on a commit that
+    still has ``_fused_reference`` and its differential test. This rewrites ALL cells in the
+    cells file, not only the corpus::
 
         UPDATE_GOLDEN=1 uv run pytest tests/unit/test_sentry_scrub_walk_safety_net.py -q --no-cov
     """
-    seen: List[str] = []
+    examples: List[Any] = []
 
     @settings(
         max_examples=400, derandomize=True, deadline=None, suppress_health_check=list(HealthCheck)
@@ -230,6 +258,7 @@ def test_fused_walk_matches_recorded_corpus() -> None:
         mask=_SETS,
         hsh=_SETS,
     )
+    # Do not edit run(): changing its source changes the Hypothesis seed (invalidates the corpus).
     def run(
         node: Any,
         level: PiiLevel,
@@ -237,11 +266,14 @@ def test_fused_walk_matches_recorded_corpus() -> None:
         mask: Optional[FrozenSet[str]],
         hsh: Optional[FrozenSet[str]],
     ) -> None:
+        examples.append((node, level, drop, mask, hsh))
+
+    run()
+    seen: List[str] = []
+    for node, level, drop, mask, hsh in examples:
         opts, _, content = config._build_opts(level, "salt", drop, mask, hsh)
         out = config._fused_walk(copy.deepcopy(node), content, opts)
         seen.append(hashlib.sha256(_canon(out).encode()).hexdigest())
-
-    run()
     if os.environ.get("UPDATE_GOLDEN"):
         golden = _load()
         golden["corpus"] = seen
