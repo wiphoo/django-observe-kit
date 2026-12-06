@@ -165,6 +165,34 @@ class TestRequestFormatterAddFields:
         formatter.add_fields(log_record, record, {})
         assert log_record["level"] == "ALREADY_SET"
 
+    def test_add_fields_sets_utc_iso_ts(self) -> None:
+        from observe_kit.logging.config import RequestFormatter
+
+        record = logging.LogRecord("t", logging.INFO, "", 0, "m", (), None)
+        record.created = 0
+        log_record: dict[str, Any] = {}
+        RequestFormatter().add_fields(log_record, record, {})
+        assert log_record["ts"] == "1970-01-01T00:00:00.000Z"
+
+    def test_add_fields_keeps_user_ts_and_existing_fields(self) -> None:
+        from observe_kit.logging.config import RequestFormatter
+
+        record = logging.LogRecord("t", logging.INFO, "", 0, "m", (), None)
+        log_record: dict[str, Any] = {"ts": "custom"}
+        RequestFormatter().add_fields(log_record, record, {})
+        assert log_record["ts"] == "custom"
+        assert log_record["level"] == "INFO"
+
+    def test_formatted_line_has_ts(self) -> None:
+        import json
+        import re
+
+        from observe_kit.logging.config import RequestFormatter
+
+        record = logging.LogRecord("t", logging.INFO, "", 0, "m", (), None)
+        line = json.loads(RequestFormatter().format(record))
+        assert re.fullmatch(r"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{3}Z", line["ts"])
+
 
 # ---------------------------------------------------------------------------
 # sentry/middleware.py — old configure_scope API path (lines 35-43)

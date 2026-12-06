@@ -3,6 +3,7 @@ from __future__ import annotations
 import json
 import logging
 import logging.config
+from datetime import datetime, timezone
 from typing import Any, Dict, Optional
 
 from ..conf import BODY_REDACTED, PII_SINK_LOGS
@@ -87,6 +88,9 @@ class RequestFormatter(json_logger.JsonFormatter):
         super().add_fields(log_record, record, message_dict)
         log_record.setdefault("level", record.levelname)
         log_record.setdefault("logger", record.name)
+        # UTC ISO-8601 with millisecond precision, from the record's own creation time.
+        created = datetime.fromtimestamp(record.created, tz=timezone.utc)
+        log_record.setdefault("ts", created.isoformat(timespec="milliseconds")[:-6] + "Z")
 
 
 def configure_logging(
