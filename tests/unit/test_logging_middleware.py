@@ -44,12 +44,12 @@ def test_request_logging_middleware_logs_completion(
 
     with patch("observe_kit.logging.middleware.logger") as mock_logger:
         with patch("observe_kit.logging.middleware.get_log_extra") as mock_get_extra:
-            mock_get_extra.return_value = {"status": 200}
+            mock_get_extra.return_value = {"event": "request_complete", "status": 200}
             result = middleware.process_response(request, response)
 
             mock_get_extra.assert_called_once_with("request_complete", status=200)
             mock_logger.info.assert_called_once_with(
-                "request_complete", extra={"extra": {"status": 200}}
+                "request_complete", extra={"event": "request_complete", "status": 200}
             )
             assert result == response
 

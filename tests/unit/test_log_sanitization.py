@@ -130,10 +130,10 @@ def test_extra_fields_get_credential_redaction_and_field_rules(
     assert extra == original
 
 
-def test_log_request_complete_shape_nested_extra(outputs: Outputs, log: logging.Logger) -> None:
-    log.info("request_complete", extra={"extra": {"event": "request_complete", "token": SECRET}})
+def test_log_request_complete_shape_flat_extra(outputs: Outputs, log: logging.Logger) -> None:
+    log.info("request_complete", extra={"event": "request_complete", "token": SECRET})
     outputs.assert_clean()
-    assert outputs.json_lines()[0]["extra"]["token"] == "[Filtered]"
+    assert outputs.json_lines()[0]["token"] == "[Filtered]"
 
 
 @pytest.mark.parametrize(

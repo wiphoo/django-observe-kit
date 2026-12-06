@@ -31,7 +31,7 @@ class RequestLoggingMiddleware(MiddlewareMixin):
             extra = get_log_extra(
                 "request_complete", status=context.status or getattr(response, "status_code", None)
             )
-            logger.info("request_complete", extra={"extra": extra})
+            logger.info("request_complete", extra=extra)
         except Exception as e:
             logger.warning(
                 "Failed to log request completion", extra={"error": str(e)}, exc_info=True

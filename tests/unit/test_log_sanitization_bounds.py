@@ -222,7 +222,8 @@ def test_over_budget_extra_keeps_the_other_record_fields(
     (line,) = outputs.lines(1)
     assert line["big"] == "[Filtered]"
     assert (line["message"], line["after"], line["n"]) == ("keep", "kept", 3)
-    assert "trace_id" in line  # added by RequestContextFilter after the caller's extra
+    # Outside a request the filter adds no request fields (no trace ids set here either).
+    assert "method" not in line
 
 
 def test_ordinary_large_data_is_within_budget(outputs: Outputs, log: logging.Logger) -> None:

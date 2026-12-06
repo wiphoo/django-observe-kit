@@ -97,6 +97,19 @@ def test_observe_kit_middleware_order():
     assert validate_middleware_order(settings.MIDDLEWARE) == []
 ```
 
+## Log line shape
+
+Each JSON log line carries every request field once, at the top level. `RequestContextFilter` adds them.
+
+- **Request lines** (a request context with a `method`, so `request_complete` and any log emitted while a request runs) carry all of `method`, `path`, `route`, `status`, `tenant_id`, `user_id`, `trace_id`, `span_id`, `duration_ms`, `db_queries` and `db_time_ms`. A value that is unknown is `null` (`tenant_id` is `null` for an IP-address host), so these keys are always present on a request line. `duration_ms`, `db_queries` and `db_time_ms` are final only on `request_complete`.
+- **Other lines** (startup, workers, management commands) carry none of them, except `trace_id` and `span_id` when a trace is active.
+- `request_complete` adds `event` and `status`, and `status` is the response status code. A field you pass in `extra` is never replaced by the context, and a `None` you pass is kept.
+- `get_log_extra(event, **fields)` returns only `event` and your fields. There is no nested `extra` object.
+
+```json
+{"message": "request_complete", "event": "request_complete", "status": 200, "method": "GET", "path": "/", "route": "home", "tenant_id": null, "user_id": null, "trace_id": "...", "span_id": "...", "duration_ms": 4.2, "db_queries": 3, "db_time_ms": 1.1, "level": "INFO", "logger": "observe_kit.request", "ts": "2026-12-06T10:00:00.000Z"}
+```
+
 ## Failure handling
 
 Every middleware wraps its logic in `try/except`. A failure inside any single middleware logs a warning and lets the request continue. `RequestContextMiddleware.process_exception` and `process_response` always remove the DB connection wrappers so an exception cannot leak instrumentation between requests.

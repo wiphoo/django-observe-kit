@@ -163,4 +163,4 @@ def configure_logging(
 
 
 def log_request_complete(logger: logging.Logger, **fields: Any) -> None:
-    logger.info("request_complete", extra={"extra": fields})
+    logger.info("request_complete", extra=fields)
