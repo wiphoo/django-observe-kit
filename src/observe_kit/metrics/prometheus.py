@@ -271,6 +271,7 @@ def observe_request(
     histograms.db_time.labels(route_label, tenant_label).observe(db_time_seconds)
 
 
+# Unlocked once-per-process flag: a race may log the notice twice (benign).
 _UNAUTH_WARNING_EMITTED = False
 
 
@@ -280,7 +281,7 @@ def _reset_unauth_warning_for_tests() -> None:
     _UNAUTH_WARNING_EMITTED = False
 
 
-def _maybe_warn_unauthenticated() -> None:
+def _maybe_warn_unauthenticated(cfg: Any) -> None:
     global _UNAUTH_WARNING_EMITTED
     if _UNAUTH_WARNING_EMITTED:
         return
@@ -292,12 +293,7 @@ def _maybe_warn_unauthenticated() -> None:
         debug = False
     if debug:
         return
-    try:
-        from observe_kit.settings import get_observe_kit_settings
-
-        if get_observe_kit_settings().metrics_auth_explicit:
-            return
-    except Exception:  # never break a scrape over a notice
+    if cfg.metrics_auth_explicit:
         return
     _UNAUTH_WARNING_EMITTED = True
     logger.warning(
@@ -322,7 +318,7 @@ def _check_metrics_auth(request: Any) -> Optional[Any]:
     mode = cfg.metrics_auth
 
     if mode == "none":
-        _maybe_warn_unauthenticated()
+        _maybe_warn_unauthenticated(cfg)
         return None
 
     if mode == "staff":

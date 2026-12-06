@@ -284,6 +284,6 @@ def test_ready_invalid_log_level_falls_back_to_info_with_warning(
     assert mock_log.call_args.kwargs["level"] == "INFO"
     msgs = [r.getMessage() for r in caplog.records if "LOG_LEVEL" in r.getMessage()]
     if bad.strip():
-        assert len(msgs) == 1 and bad not in msgs[0] and "str" in msgs[0]
+        assert len(msgs) == 1 and bad not in msgs[0] and "type" not in msgs[0]
     else:
         assert not msgs  # empty counts as unset: default INFO, no warning

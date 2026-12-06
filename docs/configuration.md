@@ -42,7 +42,7 @@ When `INSTALLED_APPS` includes `observe_kit`, `ObserveKitConfig.ready()` auto-ca
 
 | Key | Type | Default | Env var | Notes |
 |---|---|---|---|---|
-| `LOG_LEVEL` | `str` | `"INFO"` | `LOG_LEVEL` | Python logging level. Whitespace is stripped and the value uppercased; empty means `INFO`. An unrecognised value does not stop startup: it falls back to `INFO` and logs one warning naming the setting (the value is not echoed). |
+| `LOG_LEVEL` | `str` | `"INFO"` | `LOG_LEVEL` | Python logging level. Whitespace is stripped and the value uppercased; empty means `INFO`. An unrecognised value does not stop startup: it falls back to `INFO` and logs one warning naming the setting (the value is not echoed). `WARN`, `FATAL` and numeric strings such as `"20"` are not supported and also fall back to `INFO`. |
 
 The OpenTelemetry log handler does not export records logged while telemetry is being exported (such as `urllib3` request lines and exporter errors), which prevents the direct export loop at `DEBUG`, and records logged on the thread `sentry-sdk` sends from, which prevents an indirect loop through Sentry. See [log record sanitization](pii.md#log-record-sanitization-logs-sink) for what else this skips.
 

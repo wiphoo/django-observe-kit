@@ -26,9 +26,12 @@ class ConfigurationError(ValueError):
     pass
 
 
+VALID_LOG_LEVELS = frozenset({"DEBUG", "INFO", "WARNING", "ERROR", "CRITICAL"})
+
+
 def _validate_log_level(level: str) -> None:
     """Validate logging level."""
-    valid_levels = {"DEBUG", "INFO", "WARNING", "ERROR", "CRITICAL"}
+    valid_levels = set(VALID_LOG_LEVELS)
     if not isinstance(level, str):
         raise ConfigurationError("level must be a string")
     if level.upper() not in valid_levels:
