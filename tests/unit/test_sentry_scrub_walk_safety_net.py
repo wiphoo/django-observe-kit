@@ -6,12 +6,23 @@ refactor to one walk cannot silently change it.
 
 from __future__ import annotations
 
-from typing import Any, Dict, Optional
+import copy
+import hashlib
+import json
+import os
+from pathlib import Path
+from typing import Any, Dict, FrozenSet, List, Optional
+
+import pytest
+from hypothesis import HealthCheck, given, settings
+from hypothesis import strategies as st
 
 from observe_kit.pii_rules import PiiLevel
 from observe_kit.sentry import config
 
 SENSITIVE = PiiLevel.SENSITIVE
+BASIC = PiiLevel.BASIC
+_CELLS = Path(__file__).parent / "data" / "sentry_scrub_golden_cells.json"
 _ONCE = frozenset({"tenant_note"})
 
 
@@ -46,3 +57,195 @@ def test_custom_key_in_span_and_breadcrumb_data_hashed_once() -> None:
 def test_custom_key_in_request_data_hashed_once() -> None:
     out = scrub({"request": {"data": {"tenant_note": "acme"}}}, SENSITIVE, extra_hash=_ONCE)
     assert out["request"]["data"]["tenant_note"] == _hash("acme")
+
+
+def _jsonable(obj: Any) -> Any:
+    return json.loads(json.dumps(obj, default=lambda o: sorted(map(str, o)), sort_keys=True))
+
+
+def _load() -> Dict[str, Any]:
+    return json.loads(_CELLS.read_text()) if _CELLS.exists() else {}
+
+
+def _store(data: Dict[str, Any]) -> None:
+    _CELLS.write_text(json.dumps(data, indent=1, sort_keys=True) + "\n")
+
+
+def _cell(name: str, out: Any) -> None:
+    """Compare ``out`` with the recorded cell ``name`` (``UPDATE_GOLDEN=1`` records it)."""
+    out = _jsonable(out)
+    golden = _load()
+    if os.environ.get("UPDATE_GOLDEN"):
+        golden[name] = out
+        _store(golden)
+    assert out == golden[name]
+
+
+_VARIANTS = {
+    "basic": (BASIC, None, None),
+    "sensitive": (SENSITIVE, None, None),
+    "sensitive-ops": (SENSITIVE, frozenset({"k"}), frozenset({"note"})),
+}
+
+
+@pytest.mark.parametrize("variant", sorted(_VARIANTS))
+def test_golden_event_with_set_and_frozenset_leaves(variant: str) -> None:
+    level, hsh, mask = _VARIANTS[variant]
+    event = {
+        "extra": {
+            "s": {"a@b.co", "x"},
+            "f": frozenset({"c@d.co", "x"}),
+            "k": "v",
+            "note": "n",
+            "lst": [("a@b.co", b"c@d.co"), {"e@f.co"}, frozenset({"phone"})],
+        },
+        "logentry": {"message": "%s", "params": (b"alice@example.com", "plain")},
+        "request": {"data": {"items": ({"phone": "0812345678"}, {"e": "a@b.co"}), "k": "v"}},
+        "tags": (("phone", "0812345678"), ("who", "alice@example.com")),
+    }
+    out = scrub(event, level, hsh, mask)
+    # Sets come out as lists in set-iteration order (PYTHONHASHSEED-dependent): sort them.
+    for key in ("s", "f"):
+        assert isinstance(out["extra"][key], list)
+        out["extra"][key] = sorted(out["extra"][key])
+    _cell(f"sets:{variant}", out)
+
+
+@pytest.mark.parametrize("variant", sorted(_VARIANTS))
+def test_golden_event_with_unclean_keys_not_held(variant: str) -> None:
+    """Parents with keys ``_clean_keys`` rejects are not held, so the multi-pass path runs."""
+    level, hsh, mask = _VARIANTS[variant]
+    body = {"phone": "0812345678", "e": "alice@example.com", "k": "v", "note": "n"}
+    bad = {b"x": 1, "b'phone'": "0812345678"}
+    event = {
+        **bad,
+        "extra": dict(body),
+        "contexts": {"c": dict(body)},
+        "user": {"email": "alice@example.com"},
+        "spans": [{**bad, "data": dict(body)}],
+        "breadcrumbs": {"values": [{**bad, "data": dict(body)}]},
+        "exception": {"values": [{"stacktrace": {"frames": [{**bad, "vars": dict(body)}]}}]},
+    }
+    _cell(f"unclean:{variant}", scrub(event, level, hsh, mask))
+
+
+def _canon(o: Any) -> str:
+    """Order-stable ``repr`` (sets sorted, dict order kept) that keeps int/bytes keys apart."""
+    if isinstance(o, dict):
+        return "{" + ", ".join(f"{k!r}: {_canon(v)}" for k, v in o.items()) + "}"
+    if isinstance(o, (list, tuple)):
+        return type(o).__name__ + "[" + ", ".join(_canon(v) for v in o) + "]"
+    if isinstance(o, (set, frozenset)):
+        return type(o).__name__ + "{" + ", ".join(sorted(map(repr, o))) + "}"
+    return repr(o)
+
+
+_KEYS = (
+    st.sampled_from(
+        [
+            "phone",
+            "email",
+            "url",
+            "message",
+            "value",
+            "params",
+            "db.statement",
+            "http.query",
+            "Phone",
+            "a@b.co",
+            "b'phone'",
+            "b'url'",
+            "x",
+            "token",
+            "ip",
+            "ip_address",
+            "k",
+        ]
+    )
+    | st.sampled_from([b"phone", b"x", b"url"])
+    | st.integers(0, 2)
+)
+_LEAVES = (
+    st.sampled_from(
+        [
+            "alice@example.com",
+            "/s?phone=0812345678",
+            "https://u:p@h/p?token=abc&x=1",
+            "plain",
+            "SELECT 1",
+            "a%40b.com",
+            "",
+        ]
+    )
+    | st.sampled_from([b"alice@example.com", b"x"])
+    | st.none()
+    | st.integers()
+    | st.booleans()
+)
+
+
+def _nodes() -> st.SearchStrategy[Any]:
+    return st.recursive(
+        _LEAVES,
+        lambda c: st.one_of(
+            st.dictionaries(_KEYS, c, max_size=4),
+            st.lists(c, max_size=4),
+            st.lists(st.tuples(_KEYS, c).map(list), min_size=1, max_size=3),
+            st.lists(c, max_size=3).map(tuple),
+            # int members only: a scrubbed set becomes a list in set-iteration order, which
+            # varies with PYTHONHASHSEED for str members and would make the recorded hashes flaky.
+            st.lists(st.sampled_from([1, 2, 3]), max_size=3).map(frozenset),
+        ),
+        max_leaves=14,
+    )
+
+
+_SETS = st.none() | st.frozensets(
+    st.sampled_from(["phone", "token", "k", "x", "url", "message", "ip", "email"]), max_size=3
+)
+
+
+def test_fused_walk_matches_recorded_corpus() -> None:
+    """Frozen oracle: ``_fused_walk`` output per Hypothesis example equals the recorded hash.
+
+    The hashes were recorded from the multi-pass ``_fused_reference`` over the same strategies
+    as ``test_fused_walk_equals_multi_pass_reference``, so the single-walk refactor can drop
+    the reference and still be held to it. The example sequence depends on the pinned
+    Hypothesis version and ``derandomize=True``; if an upgrade changes it, regenerate on a
+    commit that still has ``_fused_reference`` and ``test_..._equals_multi_pass_reference``::
+
+        UPDATE_GOLDEN=1 uv run pytest tests/unit/test_sentry_scrub_walk_safety_net.py -q --no-cov
+    """
+    seen: List[str] = []
+
+    @settings(
+        max_examples=400, derandomize=True, deadline=None, suppress_health_check=list(HealthCheck)
+    )
+    @given(
+        node=st.one_of(
+            st.dictionaries(_KEYS, _nodes(), max_size=5), st.lists(_nodes(), max_size=4)
+        ),
+        level=st.sampled_from([BASIC, SENSITIVE]),
+        drop=_SETS,
+        mask=_SETS,
+        hsh=_SETS,
+    )
+    def run(
+        node: Any,
+        level: PiiLevel,
+        drop: Optional[FrozenSet[str]],
+        mask: Optional[FrozenSet[str]],
+        hsh: Optional[FrozenSet[str]],
+    ) -> None:
+        opts, _, content = config._build_opts(level, "salt", drop, mask, hsh)
+        out = config._fused_walk(copy.deepcopy(node), content, opts)
+        seen.append(hashlib.sha256(_canon(out).encode()).hexdigest())
+
+    run()
+    if os.environ.get("UPDATE_GOLDEN"):
+        golden = _load()
+        golden["corpus"] = seen
+        _store(golden)
+    assert seen == _load()["corpus"], (
+        "regenerate on a commit that still has _fused_reference (see docstring)"
+    )
