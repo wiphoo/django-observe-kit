@@ -18,22 +18,36 @@ FORBIDDEN_LOG_FIELDS = {
     "response_data",
 }
 
+_TRACE_KEYS = ("trace_id", "span_id")
+
 
 class RequestContextFilter(logging.Filter):
     """Inject request context fields into log records.
+
+    Inside a request (``context.method`` is set) all context fields are added, nulls
+    included. Outside one only ``trace_id`` and ``span_id`` are added, when set. A field
+    already on the record is left alone.
 
     Note: Request and response bodies are never included in logs to prevent PII exposure.
     """
 
     def filter(self, record: logging.LogRecord) -> bool:  # noqa: A003
         context = get_request_context()
-        for key, value in context.as_log_context().items():
-            setattr(record, key, value)
+        fields = context.as_log_context()
+        if context.method is None:
+            # Not a request: keep only the trace correlation ids that are actually set.
+            fields = {k: v for k, v in fields.items() if k in _TRACE_KEYS and v is not None}
+        for key, value in fields.items():
+            # The caller's own value wins (the middleware logs the response status).
+            if key not in record.__dict__:
+                setattr(record, key, value)
         return True
 
 
 def get_log_extra(event: str, **fields: Any) -> Dict[str, Any]:
-    """Get log extra fields with request context.
+    """Get log extra fields: ``event`` plus the caller's fields.
+
+    Request context fields are not included; ``RequestContextFilter`` adds them once.
 
     Automatically removes any fields that might contain request/response bodies
     to prevent PII exposure. Bodies are never logged.
@@ -45,9 +59,7 @@ def get_log_extra(event: str, **fields: Any) -> Dict[str, Any]:
     Returns:
         Dictionary of log fields with forbidden fields removed
     """
-    context = get_request_context()
     payload = {"event": event}
-    payload.update(context.as_log_context())
 
     # Add user fields, but remove any that might contain bodies
     for key, value in fields.items():

@@ -89,8 +89,8 @@ def test_log_request_complete() -> None:
     mock_logger.info.assert_called_once()
     call_args = mock_logger.info.call_args
     assert call_args[0][0] == "request_complete"
-    assert call_args[1]["extra"]["extra"]["status"] == 200
-    assert call_args[1]["extra"]["extra"]["duration"] == 0.5
+    assert call_args[1]["extra"]["status"] == 200
+    assert call_args[1]["extra"]["duration"] == 0.5
 
 
 def test_configure_logging_preserves_observe_kit_otel_root_handlers() -> None:

@@ -7,12 +7,17 @@ All notable changes to this project will be documented in this file.
 ### Upgrade notes
 
 - **Middleware-order problems are now the system check `observe_kit.W003`, not startup log lines (#324).** `manage.py check --fail-level WARNING` in CI now fails for an app whose observe_kit `MIDDLEWARE` is misordered or missing a required entry. Set `SILENCED_SYSTEM_CHECKS = ["observe_kit.W003"]` to silence it, or `VALIDATE_MIDDLEWARE_ORDER=False` to skip the validation. The `observe_kit.apps` startup warnings are gone, so log-based alerts on them stop firing.
+- **Breaking: the log line shape changed (#321).** Request context fields (`method`, `path`, `route`, `status`, `tenant_id`, `user_id`, `trace_id`, `span_id`, `duration_ms`, `db_queries`, `db_time_ms`) are now emitted once, at the top level of the line. `request_complete` no longer repeats them under a nested `extra` object, so queries on `extra.status` or `extra.trace_id` stop matching: use the top-level field. Key presence now varies per line: lines logged outside a request no longer carry the null fields or `db_queries=0` and `db_time_ms=0.0` (only `trace_id` and `span_id`, when a trace is active), while every line logged during a request still carries all eleven. `get_log_extra(event, **fields)` now returns only `event` and your fields, and `log_request_complete` logs its fields at the top level. A field you pass in `extra` is no longer overwritten by the request context. See [Log line shape](docs/middleware.md#log-line-shape).
 
 ### Added
 
 - `observe_kit.checks.validate_middleware_order(middleware)`: public validator returning the list of problems, for tests (#324). The private `observe_kit.apps._validate_middleware_order` and `_CANONICAL_MIDDLEWARE_ORDER` remain as aliases for one release.
 - System check `observe_kit.W003` for misordered or missing observe_kit middleware (#324).
 - Settings `TENANT_FROM_HOST` (default `True`, so no behaviour change; `False` skips the Host-subdomain tenant) and `TENANT_RESOLVER` (dotted path to a `(request) -> Optional[str]` callable, used after `request.tenant` and the trusted header, before the Host step). An unimportable resolver is `observe_kit.E008` (#322).
+
+### Changed
+
+- `RequestContextFilter` adds request fields only to lines logged inside a request, and `request_complete` has no nested `extra` object (#321).
 
 ## [0.3.1] - 2026-12-06
 

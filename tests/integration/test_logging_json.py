@@ -212,13 +212,15 @@ class TestPIISanitization:
         # Safe fields should remain
         assert "safe_field" in extra
         assert extra["safe_field"] == "visible"
+        # Request context fields are added once by RequestContextFilter, not copied here.
+        assert set(extra) == {"event", "password", "safe_field"}
 
     def test_event_name_preserved(self) -> None:
         """Test that event name is preserved in log extra."""
         extra = get_log_extra("user_login", user_id="123")
 
         assert "event" in extra
-        assert extra["event"] == "user_login"
+        assert extra == {"event": "user_login", "user_id": "123"}
 
 
 class TestLoggingConfiguration:

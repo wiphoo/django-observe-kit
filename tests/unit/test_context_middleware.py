@@ -307,10 +307,13 @@ def test_recommended_middleware_order_finalizes_context_before_logs_and_metrics(
 
     assert response.status_code == 201
 
-    log_extra = mock_log.call_args.kwargs["extra"]["extra"]
-    assert log_extra["duration_ms"] == 123.45
-    assert log_extra["db_queries"] == 7
-    assert log_extra["db_time_ms"] == 15.0
+    log_extra = mock_log.call_args.kwargs["extra"]
+    # Context fields are added once by RequestContextFilter, not copied into the extra.
+    assert log_extra == {"event": "request_complete", "status": 201}
+    context = get_request_context()
+    assert context.duration_ms == 123.45
+    assert context.db_queries == 7
+    assert context.db_time_ms == 15.0
 
     observe_kwargs = mock_observe.call_args.kwargs
     assert observe_kwargs["duration_seconds"] == 0.12345
