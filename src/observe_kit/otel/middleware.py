@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import functools
 import ipaddress
 import logging
 import random
@@ -11,6 +12,7 @@ from opentelemetry import context as otel_context
 from opentelemetry import trace
 from opentelemetry.context import Context
 from opentelemetry.propagate import extract
+from opentelemetry.sdk.trace import TracerProvider
 from opentelemetry.trace import SpanContext, SpanKind, Status, StatusCode, TraceFlags
 
 from ..conf import PII_SINK_OTEL, QUERY_REDACTED, QUERY_SECRET_KEYS, cgi_header_name
@@ -18,6 +20,7 @@ from ..context import get_request_context, reset_request_context, set_request_co
 from ..paths import matcher_for_signal
 from ..pii_rules import PiiLevel, effective_sets, get_pii_config, sanitize_mapping
 from ..settings import get_observe_kit_settings
+from ..tenant import safe_get_host
 from .config import SpanNamer, enrich_span
 from .sanitize import (
     record_context_exit_exception,
@@ -34,6 +37,23 @@ logger = logging.getLogger(__name__)
 # Values of ``QUERY_SECRET_KEYS`` are replaced by ``REDACTED`` (key preserved, per
 # the OTel HTTP semconv). Operators extend the set via ``EXTRA_DROP_HEADERS``.
 _REDACTED = QUERY_REDACTED
+
+
+@functools.lru_cache(maxsize=1)
+def _bare_tracer() -> trace.Tracer:
+    """Tracer of a private SDK provider with no processors: valid ids, nothing exported.
+
+    Not installed globally: ``set_tracer_provider`` is one-shot, so doing it here would
+    block the application's own provider.
+    """
+    return TracerProvider().get_tracer(__name__)
+
+
+def _request_tracer() -> trace.Tracer:
+    """Return the current tracer; with no provider installed, a private bare one (#317)."""
+    tracer = trace.get_tracer(__name__)
+    # A ProxyTracer means the global provider is still the API's no-op placeholder.
+    return _bare_tracer() if isinstance(tracer, trace.ProxyTracer) else tracer
 
 
 def _sanitized_target(request: HttpRequest) -> str:
@@ -178,7 +198,7 @@ class TraceContextMiddleware(MiddlewareMixin):
         try:
             # Get tracer per-request to ensure we use the current tracer provider
             # (which may be initialized after middleware instantiation in tests)
-            tracer = trace.get_tracer(__name__)
+            tracer = _request_tracer()
 
             # Extract trace context from incoming request headers
             # Convert Django header format (HTTP_X_TRACE_ID) to standard format (x-trace-id)
@@ -258,8 +278,9 @@ class TraceContextMiddleware(MiddlewareMixin):
             span.set_attribute("url.scheme", scrub_span_value(request.scheme))
             # Also set http.scheme for consistency (OTel semantic convention)
             span.set_attribute("http.scheme", scrub_span_value(request.scheme))
-            if request.get_host():
-                host = scrub_span_value(request.get_host())
+            raw_host = safe_get_host(request)  # None for a rejected Host: attributes omitted
+            if raw_host:
+                host = scrub_span_value(raw_host)
                 span.set_attribute("server.address", host)
                 # Also set http.host for consistency (OTel semantic convention)
                 span.set_attribute("http.host", host)
