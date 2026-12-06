@@ -253,6 +253,11 @@ class ObserveKitSettings:
     """Track the ``http_requests_in_progress`` gauge in ``PrometheusRequestMiddleware``.
     Default ``True``; one unlabelled series. Set ``False`` to emit no such series.
     """
+    span_include_query: bool = True
+    """Include the sanitised query string in the span ``http.target`` attribute.
+    Default ``True``. ``False`` exports the scrubbed request path only: no query key
+    or value reaches the span.
+    """
     exclude_paths: Tuple[object, ...] = ()
     """Raw ``EXCLUDE_PATHS`` entries, applied to logs, traces and metrics. Not validated here
     (see :mod:`observe_kit.paths` and ``observe_kit.E006``) so a bad entry cannot stop startup."""
@@ -411,6 +416,12 @@ def get_observe_kit_settings() -> ObserveKitSettings:
         name="METRICS_IN_PROGRESS",
     )
 
+    span_include_query = _as_strict_bool(
+        _get("SPAN_INCLUDE_QUERY", "OBSERVE_KIT_SPAN_INCLUDE_QUERY", default=True),
+        default=True,
+        name="SPAN_INCLUDE_QUERY",
+    )
+
     extra_drop_headers = _as_frozenset_lower(_get("EXTRA_DROP_HEADERS", default=None))
     extra_mask_fields = _as_frozenset_lower(_get("EXTRA_MASK_FIELDS", default=None))
     extra_hash_fields = _as_frozenset_lower(_get("EXTRA_HASH_FIELDS", default=None))
@@ -454,6 +465,7 @@ def get_observe_kit_settings() -> ObserveKitSettings:
         metrics_max_label_cardinality=metrics_max_label_cardinality,
         tenant_header_trusted=tenant_header_trusted,
         metrics_in_progress=metrics_in_progress,
+        span_include_query=span_include_query,
         exclude_paths=_as_raw_entries(_get("EXCLUDE_PATHS", "OBSERVE_KIT_EXCLUDE_PATHS")),
         exclude_paths_logging=_as_raw_entries(
             _get("EXCLUDE_PATHS_LOGGING", "OBSERVE_KIT_EXCLUDE_PATHS_LOGGING")

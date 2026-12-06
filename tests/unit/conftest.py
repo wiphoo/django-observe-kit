@@ -35,6 +35,7 @@ _OBSERVE_KIT_SETTINGS_DEFAULTS: dict[str, Any] = {
     "validate_middleware_order": True,
     "metrics_max_label_cardinality": 1000,
     "metrics_in_progress": True,
+    "span_include_query": True,
 }
 
 

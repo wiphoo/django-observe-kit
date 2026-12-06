@@ -9,7 +9,7 @@ from unittest.mock import patch
 
 import pytest
 from django.http import HttpResponse
-from django.test import RequestFactory
+from django.test import RequestFactory, override_settings
 from django.urls import ResolverMatch
 from opentelemetry.sdk.trace import ReadableSpan, TracerProvider
 from opentelemetry.sdk.trace.export import SimpleSpanProcessor
@@ -334,3 +334,61 @@ def test_clean_exception_event_unchanged(traces: Traces) -> None:
     assert span.events[0].attributes["exception.message"] == "plain failure"
     assert "ValueError: plain failure" in span.events[0].attributes["exception.stacktrace"]
     assert span.events[0].attributes["exception.type"] == "ValueError"
+
+
+# --- SPAN_INCLUDE_QUERY (#319) --------------------------------------------------------------
+
+
+def _all_text(span: ReadableSpan) -> str:
+    return repr(
+        (
+            span.name,
+            dict(span.attributes or {}),
+            [(e.name, dict(e.attributes or {})) for e in span.events],
+        )
+    )
+
+
+@pytest.mark.parametrize("level", ["BASIC", "SENSITIVE", "NONE"])
+def test_span_include_query_false_exports_no_query(traces: Traces, level: str) -> None:
+    _level(level)
+    path = "/api/v1/health/?token=x&email=a@b.c&q=plain&address=1+Main+St"
+    with override_settings(OBSERVE_KIT={"SPAN_INCLUDE_QUERY": False}):
+        span = _run(traces, path)
+    dumped = _all_text(span)
+    for leak in ("?", "plain", "a@b.c", "Main"):
+        assert leak not in dumped
+    assert span.attributes["http.target"] == "/api/v1/health/"
+
+
+def test_span_include_query_default_keeps_sanitised_query(traces: Traces) -> None:
+    _level("BASIC")
+    span = _run(traces, "/api/v1/health/?token=x&q=plain")
+    assert span.attributes["http.target"] == "/api/v1/health/?token=REDACTED&q=plain"
+
+
+@pytest.mark.parametrize("include_query", [True, False])
+@pytest.mark.parametrize("path", ["/u/alice@example.com/", "/u/alice%40example.com/"])
+def test_path_email_scrubbed_in_both_attributes(
+    traces: Traces, path: str, include_query: bool
+) -> None:
+    _level("BASIC")
+    with override_settings(OBSERVE_KIT={"SPAN_INCLUDE_QUERY": include_query}):
+        span = _run(traces, path)
+    _assert_clean(span)
+    assert "alice" not in str(span.attributes["http.target"]) or "@" not in str(
+        span.attributes["http.target"]
+    )
+
+
+def test_span_include_query_false_does_not_parse_query(traces: Traces) -> None:
+    _level("BASIC")
+    with (
+        override_settings(OBSERVE_KIT={"SPAN_INCLUDE_QUERY": False}),
+        patch(
+            "django.core.handlers.wsgi.WSGIRequest.GET",
+            new_callable=lambda: property(lambda s: 1 / 0),
+        ),
+    ):
+        span = _run(traces, "/ok/?a=b")
+    assert span.attributes["http.target"] == "/ok/"

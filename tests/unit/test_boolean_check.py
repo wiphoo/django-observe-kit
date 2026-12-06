@@ -29,3 +29,10 @@ def test_valid_and_default_are_silent() -> None:
         assert check_boolean_settings(None) == []
     with override_settings(OBSERVE_KIT={}):
         assert check_boolean_settings(None) == []
+
+
+def test_span_include_query_reported_as_e007() -> None:
+    with override_settings(OBSERVE_KIT={"SPAN_INCLUDE_QUERY": "ture"}):
+        (error,) = check_boolean_settings(None)
+    assert error.id == "observe_kit.E007"
+    assert "SPAN_INCLUDE_QUERY" in error.msg
