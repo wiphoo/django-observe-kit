@@ -1980,11 +1980,11 @@ def _scrub_hidden_encoded_urls(
         )
 
     def _scrub_candidate(candidate: str, ws: str = "split") -> str:
-        decoded, exhausted = _bounded_unquote(candidate)
+        decoded = decode_or_none(candidate)
+        if decoded is None:
+            return _REDACTED
         if decoded == candidate:
             return candidate
-        if exhausted:
-            return _REDACTED
         # Encoded whitespace (``%3Fphone%3D…%20HTTP/1.1``) glues prose onto the URL
         # token, which then isn't recognised as a URL as a whole: scrub per token.
         # Inside a visible URL the outer pass must keep the query boundaries, so a
