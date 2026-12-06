@@ -4,6 +4,15 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+### Upgrade notes
+
+- **Middleware-order problems are now the system check `observe_kit.W003`, not startup log lines (#324).** `manage.py check --fail-level WARNING` in CI now fails for an app whose observe_kit `MIDDLEWARE` is misordered or missing a required entry. Set `SILENCED_SYSTEM_CHECKS = ["observe_kit.W003"]` to silence it, or `VALIDATE_MIDDLEWARE_ORDER=False` to skip the validation. The `observe_kit.apps` startup warnings are gone, so log-based alerts on them stop firing.
+
+### Added
+
+- `observe_kit.checks.validate_middleware_order(middleware)`: public validator returning the list of problems, for tests (#324). The private `observe_kit.apps._validate_middleware_order` and `_CANONICAL_MIDDLEWARE_ORDER` remain as aliases for one release.
+- System check `observe_kit.W003` for misordered or missing observe_kit middleware (#324).
+
 ## [0.3.1] - 2026-12-06
 
 ### Upgrade notes
