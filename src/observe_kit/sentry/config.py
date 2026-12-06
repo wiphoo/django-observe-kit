@@ -70,7 +70,7 @@ from ..pii_rules import is_databag_key as _pii_is_databag_key
 from .scrub.bare_credentials import redact_bare_credentials
 from .scrub.constants import REDACTED
 from .scrub.decode import bounded_unquote as _bounded_unquote
-from .scrub.decode import decode_or_none, decode_scan, scan_exhausted, still_encoded, unquote_n
+from .scrub.decode import decode_or_none, decode_scan, scan_exhausted, unquote_n
 from .scrub.emails import _dedupe_masked_key, _mask_email_key, _mask_emails, _mask_emails_in_leaves
 from .scrub.locate import _USERINFO_SLASHES_RE as _NESTED_USERINFO_RE
 from .scrub.locate import (
@@ -667,7 +667,7 @@ def _scrub_url_if_carries(value: str, opts: _PiiOpts, depth: int = 0) -> Optiona
         if _value_carries_url(decoded):
             return _scrub_urlish_value(decoded, opts, depth)
         return _scrub_leading_query(decoded, opts, depth)
-    if capped and still_encoded(decoded):
+    if scan_exhausted(decoded, capped):
         return _REDACTED
     # Only once fully decoded: a prefixed nested URL (``redirect:/search?…``) —
     # trying it earlier would scrub just the tail of a still-encoded value.
