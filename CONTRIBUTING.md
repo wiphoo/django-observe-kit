@@ -87,13 +87,11 @@ Pytest is the test runner, with coverage enforced at `--cov-fail-under=90`.
 | --- | --- |
 | Fast unit tests | `make test-unit` |
 | Integration (Docker-backed) | `make integration-up` then `make test-int` |
-| End-to-end | `make test-e2e` |
 | Everything | `make test-all` |
 | Coverage gate | `pytest --cov=observe_kit --cov-fail-under=90` (HTML report in `htmlcov/`) |
 
 Name tests `test_*.py` and keep them close to the behavior they cover. Use
-`@pytest.mark.integration` for Docker-backed tests and `@pytest.mark.e2e` for
-workflow tests. Prefer parametrization for matrix cases, and add unit tests for
+`@pytest.mark.integration` for Docker-backed tests. Prefer parametrization for matrix cases, and add unit tests for
 any new logic before relying on integration coverage.
 
 ---
@@ -141,7 +139,7 @@ when introducing user-facing behavior changes.
 
 - [ ] `make check`
 - [ ] `make test-unit`
-- [ ] `make test-int` / `make test-e2e` (when applicable)
+- [ ] `make test-int` (when applicable)
 - [ ] Docs updated (if needed)
 - [ ] CHANGELOG entry added (if user-facing)
 
@@ -165,7 +163,7 @@ The `main` branch is protected as follows:
 - Required status checks (each kept up to date with `main` before merging, so no
   stale-green merges): `Lint & Typecheck`, `Unit Tests (Python 3.10/3.11/3.12/3.13)`,
   `Unit Tests (Django 4.2/5.2/6.0/6.1)`, `Build & Smoke Test`, `Integration Tests`,
-  `E2E Tests`, `Security Scan (Trivy)` and `Analyze (Python)`.
+  `Security Scan (Trivy)` and `Analyze (Python)`.
 - Squash merges only; merge-commit and rebase merges are disabled.
 - Linear history is required; the PR branch is deleted automatically after merge.
 - Force-pushes and branch deletions are disabled (enforced for admins too).

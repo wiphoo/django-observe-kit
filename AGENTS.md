@@ -2,7 +2,7 @@
 
 ## Project Structure & Module Organization
 
-Core library code lives in `src/observe_kit/`, split by feature area such as `otel/`, `logging/`, `metrics/`, `sentry/`, `drf/`, `audit/`, and `wagtail_integration/`. Tests live under `tests/` with `unit/`, `integration/`, and `e2e/` suites; a few top-level `tests/test_*.py` files cover broader package behavior. Docker assets for integration testing are in `docker/compose/`. Runnable sample apps are in `examples/` (`django-core/`, `drf-observability/`, `otel-hyperdx/`, `grafana-metrics/`, `metrics-security/`, `sentry/`, `pii-sanitization/`, `audit-logs/`, `tenant-trace-security/`, `wagtail-observability/`). Treat `docs/internal/` as reference material, not the source of truth for commands.
+Core library code lives in `src/observe_kit/`, split by feature area such as `otel/`, `logging/`, `metrics/`, `sentry/`, `drf/`, `audit/`, and `wagtail_integration/`. Tests live under `tests/` with `unit/` and `integration/` suites; a few top-level `tests/test_*.py` files cover broader package behavior. Docker assets for integration testing are in `docker/compose/`. Runnable sample apps are in `examples/` (`django-core/`, `drf-observability/`, `otel-hyperdx/`, `grafana-metrics/`, `metrics-security/`, `sentry/`, `pii-sanitization/`, `audit-logs/`, `tenant-trace-security/`, `wagtail-observability/`). Treat `docs/internal/` as reference material, not the source of truth for commands.
 
 ## Build, Test, and Development Commands
 
@@ -22,7 +22,7 @@ Target Python 3.10+, 4-space indentation, and a 100-character line limit. Ruff h
 
 ## Testing Guidelines
 
-Pytest is the test runner, with coverage enforced at `--cov-fail-under=90`. Name tests `test_*.py` and keep them close to the behavior they cover. Use `@pytest.mark.integration` for Docker-backed tests and `@pytest.mark.e2e` for workflow tests. Prefer parametrization for matrix cases and add unit tests for any new logic before relying on integration coverage.
+Pytest is the test runner, with coverage enforced at `--cov-fail-under=90`. Name tests `test_*.py` and keep them close to the behavior they cover. Use `@pytest.mark.integration` for Docker-backed tests. Prefer parametrization for matrix cases and add unit tests for any new logic before relying on integration coverage.
 
 ## Commit & Pull Request Guidelines
 

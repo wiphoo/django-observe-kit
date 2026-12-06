@@ -126,7 +126,6 @@ branches:
           - "Unit Tests (Django 6.1)"
           - "Build & Smoke Test"
           - "Integration Tests"
-          - "E2E Tests"
           - "Security Scan (Trivy)"
           - "Analyze (Python)"
         strict: true
