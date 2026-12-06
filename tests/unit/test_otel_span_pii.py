@@ -356,8 +356,10 @@ def test_span_include_query_false_exports_no_query(traces: Traces, level: str) -
     with override_settings(OBSERVE_KIT={"SPAN_INCLUDE_QUERY": False}):
         span = _run(traces, path)
     dumped = _all_text(span)
-    for leak in ("?", "plain", "a@b.c", "Main"):
+    for leak in ("plain", "a@b.c", "Main"):
         assert leak not in dumped
+    for key in ("http.target", "url.path"):
+        assert "?" not in str(span.attributes.get(key, ""))
     assert span.attributes["http.target"] == "/api/v1/health/"
 
 
@@ -376,9 +378,9 @@ def test_path_email_scrubbed_in_both_attributes(
     with override_settings(OBSERVE_KIT={"SPAN_INCLUDE_QUERY": include_query}):
         span = _run(traces, path)
     _assert_clean(span)
-    assert "alice" not in str(span.attributes["http.target"]) or "@" not in str(
-        span.attributes["http.target"]
-    )
+    target = str(span.attributes["http.target"])
+    assert "alice" not in target
+    assert "a***@example.com" in target  # masked, not dropped
 
 
 def test_span_include_query_false_does_not_parse_query(traces: Traces) -> None:

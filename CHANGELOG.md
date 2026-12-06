@@ -7,7 +7,7 @@ All notable changes to this project will be documented in this file.
 ### Added
 
 - `SPAN_INCLUDE_QUERY` setting (env `OBSERVE_KIT_SPAN_INCLUDE_QUERY`, default `True`, so behaviour is unchanged). Set it to `False` to keep the span `http.target` attribute to the scrubbed request path with no query string (#319). Unrecognised values are rejected like the other boolean settings (`observe_kit.E007`).
-- JSON log lines now include a `ts` field: UTC ISO-8601 with millisecond precision, from the record's creation time (part of #321; no existing field is changed or removed).
+- JSON log lines now include a `ts` field: UTC ISO-8601 with millisecond precision (truncated, not rounded; appended as the last key), from the record's creation time (part of #321; no existing field is changed or removed).
 
 ### Fixed
 
