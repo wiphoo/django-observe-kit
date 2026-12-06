@@ -72,7 +72,7 @@ check: format-check lint typecheck
 # Testing
 #=============================================================================
 
-.PHONY: test test-unit test-int test-e2e test-all test-cov test-cov-html test-watch
+.PHONY: test test-unit test-int test-all test-cov test-cov-html test-watch
 
 ## Run the default maintained test suite (unit tests with coverage)
 test:
@@ -86,17 +86,9 @@ test-unit:
 test-int:
 	$(RUNNER) pytest tests/integration -v -m integration
 
-## Run end-to-end tests
-test-e2e:
-	@if find tests/e2e -type f -name 'test_*.py' | grep -q .; then \
-		$(RUNNER) pytest tests/e2e -v -m e2e; \
-	else \
-		echo "No E2E tests found under tests/e2e; skipping."; \
-	fi
-
 ## Run all test suites
 test-all:
-	$(RUNNER) pytest tests/unit tests/integration tests/e2e -v
+	$(RUNNER) pytest tests/unit tests/integration -v
 
 ## Run the default test suite with coverage report
 test-cov:
@@ -485,8 +477,7 @@ help:
 	@echo "    make test          Run the default unit test suite"
 	@echo "    make test-unit     Run unit tests only"
 	@echo "    make test-int      Run integration tests (requires docker)"
-	@echo "    make test-e2e      Run end-to-end tests"
-	@echo "    make test-all      Run unit, integration, and end-to-end tests"
+	@echo "    make test-all      Run unit and integration tests"
 	@echo "    make test-cov      Run tests with coverage"
 	@echo "    make test-cov-html Generate HTML coverage report"
 	@echo ""
