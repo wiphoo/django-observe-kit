@@ -7,7 +7,7 @@ services:
       - POSTGRES_USER=${OBSERVE_KIT_DB_USER:-observe_kit}
       - POSTGRES_PASSWORD=${OBSERVE_KIT_DB_PASSWORD:-observe_kit}
     ports:
-      - "${OBSERVE_KIT_DB_PORT:-5432}:5432"
+      - "127.0.0.1:${OBSERVE_KIT_DB_PORT:-5432}:5432"
     volumes:
       - audit-postgres-data:/var/lib/postgresql/data
     healthcheck:
@@ -21,7 +21,7 @@ services:
     image: adminer:4.8.1
     container_name: example-observe-kit-audit-adminer
     ports:
-      - "${OBSERVE_KIT_ADMINER_PORT:-8081}:8080"
+      - "127.0.0.1:${OBSERVE_KIT_ADMINER_PORT:-8081}:8080"
     environment:
       - ADMINER_DEFAULT_SERVER=postgres
     depends_on:

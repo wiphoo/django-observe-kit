@@ -29,12 +29,16 @@ OBSERVE_KIT_OTEL_ENDPOINT=http://127.0.0.1:4318 \
 OBSERVE_KIT_SERVICE_NAME=example-wagtail-observability \
 OBSERVE_KIT_OTEL_SAMPLE_RATE=1.0 \
 OBSERVE_KIT_ENABLE_CONSOLE_SPANS=0 \
-uv run python src/manage.py runserver 0.0.0.0:8000
+uv run python src/manage.py runserver 127.0.0.1:8000
 ```
 
-> Binds to `0.0.0.0:8000` so the Prometheus container can scrape via
-> `host.docker.internal:8000` (Django's default `127.0.0.1` isn't reachable
-> through the Docker host-gateway). `host.docker.internal` is in `ALLOWED_HOSTS`.
+> On Docker Desktop (macOS, Windows) the command above works as is. On Linux with
+> Docker Engine, end it with `runserver 172.17.0.1:8000` instead.
+>
+> On Linux, the Prometheus container cannot reach the host's `127.0.0.1`. Bind to the
+> Docker bridge address (usually `172.17.0.1`) and use it in place of `127.0.0.1` and
+> `localhost` in the app URLs on port 8000. If your bridge differs, find it with
+> `docker network inspect bridge` and add it to `ALLOWED_HOSTS`.
 
 ## Verify
 

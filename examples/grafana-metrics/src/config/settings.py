@@ -8,7 +8,7 @@ DEFAULT_OBSERVE_KIT_SERVICE_NAME = "example-grafana-metrics"
 
 SECRET_KEY = "django-insecure-example-observe-kit"
 DEBUG = True
-ALLOWED_HOSTS = ["127.0.0.1", "localhost", "testserver", "host.docker.internal"]
+ALLOWED_HOSTS = ["127.0.0.1", "localhost", "testserver", "host.docker.internal", "172.17.0.1"]
 
 INSTALLED_APPS = [
     "django.contrib.auth",

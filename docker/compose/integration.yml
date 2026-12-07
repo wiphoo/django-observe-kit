@@ -6,12 +6,12 @@ services:
     volumes:
       - ./configs/otel-collector.yaml:/etc/otel-collector-config.yaml
     ports:
-      - "${OBSERVE_KIT_INTEGRATION_OTEL_COLLECTOR_OTLP_HTTP_PORT:-4318}:4318"  # OTLP HTTP receiver
-      - "${OBSERVE_KIT_INTEGRATION_OTEL_COLLECTOR_OTLP_GRPC_PORT:-4317}:4317"  # OTLP gRPC receiver
-      - "${OBSERVE_KIT_INTEGRATION_OTEL_COLLECTOR_DEBUG_PORT:-8888}:8888"      # Collector metrics endpoint
-      - "${OBSERVE_KIT_INTEGRATION_OTEL_COLLECTOR_HEALTH_PORT:-13133}:13133"  # Health check endpoint
-      - "${OBSERVE_KIT_INTEGRATION_OTEL_COLLECTOR_PPROF_PORT:-1777}:1777"      # pprof endpoint
-      - "${OBSERVE_KIT_INTEGRATION_OTEL_COLLECTOR_ZPAGES_PORT:-55679}:55679"   # zpages endpoint
+      - "127.0.0.1:${OBSERVE_KIT_INTEGRATION_OTEL_COLLECTOR_OTLP_HTTP_PORT:-4318}:4318"  # OTLP HTTP receiver
+      - "127.0.0.1:${OBSERVE_KIT_INTEGRATION_OTEL_COLLECTOR_OTLP_GRPC_PORT:-4317}:4317"  # OTLP gRPC receiver
+      - "127.0.0.1:${OBSERVE_KIT_INTEGRATION_OTEL_COLLECTOR_DEBUG_PORT:-8888}:8888"      # Collector metrics endpoint
+      - "127.0.0.1:${OBSERVE_KIT_INTEGRATION_OTEL_COLLECTOR_HEALTH_PORT:-13133}:13133"  # Health check endpoint
+      - "127.0.0.1:${OBSERVE_KIT_INTEGRATION_OTEL_COLLECTOR_PPROF_PORT:-1777}:1777"      # pprof endpoint
+      - "127.0.0.1:${OBSERVE_KIT_INTEGRATION_OTEL_COLLECTOR_ZPAGES_PORT:-55679}:55679"   # zpages endpoint
     environment:
       # ClickHouse connection configuration
       # Using ch-server alias for consistency with Forma pattern
@@ -62,7 +62,7 @@ services:
       - ./configs/prometheus.yml:/etc/prometheus/prometheus.yml
       - prometheus-data:/prometheus
     ports:
-      - "${OBSERVE_KIT_INTEGRATION_PROMETHEUS_PORT:-9090}:9090"
+      - "127.0.0.1:${OBSERVE_KIT_INTEGRATION_PROMETHEUS_PORT:-9090}:9090"
     command:
       - '--config.file=/etc/prometheus/prometheus.yml'
       - '--storage.tsdb.path=/prometheus'
@@ -96,7 +96,7 @@ services:
   #     - SENTRY_DB_PASSWORD=sentry
   #     - SENTRY_REDIS_HOST=redis
   #   ports:
-  #     - "${SENTRY_PORT:-9000}:9000"
+  #     - "127.0.0.1:${SENTRY_PORT:-9000}:9000"
   #   depends_on:
   #     - postgres
   #     - redis
@@ -108,8 +108,8 @@ services:
     image: clickhouse/clickhouse-server:latest
     container_name: observe_kit-clickhouse
     ports:
-      - "${OBSERVE_KIT_INTEGRATION_CLICKHOUSE_HTTP_PORT:-28123}:8123"  # HTTP interface (shifted port to avoid conflicts)
-      - "${OBSERVE_KIT_INTEGRATION_CLICKHOUSE_NATIVE_PORT:-29000}:9000"  # Native protocol (shifted port to avoid conflicts)
+      - "127.0.0.1:${OBSERVE_KIT_INTEGRATION_CLICKHOUSE_HTTP_PORT:-28123}:8123"  # HTTP interface (shifted port to avoid conflicts)
+      - "127.0.0.1:${OBSERVE_KIT_INTEGRATION_CLICKHOUSE_NATIVE_PORT:-29000}:9000"  # Native protocol (shifted port to avoid conflicts)
     volumes:
       - clickhouse-data:/var/lib/clickhouse
       - ./configs/clickhouse-users.xml:/etc/clickhouse-server/users.d/default-password.xml:ro
@@ -152,7 +152,7 @@ services:
     image: mongo:7
     container_name: observe_kit-mongodb
     ports:
-      - "${OBSERVE_KIT_INTEGRATION_MONGODB_PORT:-27017}:27017"
+      - "127.0.0.1:${OBSERVE_KIT_INTEGRATION_MONGODB_PORT:-27017}:27017"
     volumes:
       - mongodb-data:/data/db
       # MongoDB initialization is handled by init-hyperdx service
@@ -182,7 +182,7 @@ services:
     image: hyperdx/hyperdx:latest
     container_name: observe_kit-hyperdx
     ports:
-      - "${OBSERVE_KIT_INTEGRATION_HYPERDX_PORT:-8080}:8080"  # Web UI (exposed to host)
+      - "127.0.0.1:${OBSERVE_KIT_INTEGRATION_HYPERDX_PORT:-8080}:8080"  # Web UI (exposed to host)
       # OTLP ports are internal only (not exposed to host to avoid conflicts with OTEL Collector)
       # HyperDX receives OTLP data from OTEL Collector via Docker network on internal ports
     environment:
