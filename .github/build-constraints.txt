@@ -1,0 +1,4 @@
+# Build backend for the release build (publish.yml). Does not affect what users install.
+# Update by hand: version and wheel SHA-256 from https://pypi.org/project/setuptools/#files
+setuptools==84.2.1 \
+    --hash=sha256:ca140b45d5325a9478f880e351484f62fef15f336462e449ca0c03c873d589c2
