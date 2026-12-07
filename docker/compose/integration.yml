@@ -14,7 +14,7 @@ services:
       - "127.0.0.1:${OBSERVE_KIT_INTEGRATION_OTEL_COLLECTOR_ZPAGES_PORT:-55679}:55679"   # zpages endpoint
     environment:
       # ClickHouse connection configuration
-      # Using ch-server alias for consistency with Forma pattern
+      # ch-server is the network alias other services use to reach ClickHouse
       # Note: ClickHouse exporter endpoint format is just host:port
       # Credentials may need to be configured separately or via endpoint URL
       - CLICKHOUSE_ENDPOINT=ch-server:9000
@@ -177,7 +177,6 @@ services:
 
   # HyperDX for unified observability (logs, traces, metrics visualization)
   # Uses ClickHouse for data storage and MongoDB for session storage
-  # Based on reference: /home/terng/work/Toffoli/Forma/docker-compose.hyperdx-local.yml
   hyperdx:
     image: hyperdx/hyperdx:latest
     container_name: observe_kit-hyperdx
