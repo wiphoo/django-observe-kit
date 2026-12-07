@@ -185,18 +185,15 @@ def _mask_emails_basic(value: str) -> Any:
     — and only redact wholesale when even that finds no email (a fully
     recoverable encoded address). The regexes see only one or two encoding layers,
     so the masked result is also redacted when it is still encoded past the
-    decode cap, or when decoding it exposes an ``@`` the masked form did not show
-    (an address still hidden deeper than the regexes reach). An ``@`` that is
-    already visible (``/@handle``) does not count.
+    decode cap, or when its fully decoded form still holds an email address. A
+    masked span (``a***@example.com``) is not an address, so it does not count.
     """
     masked = replace_encoded_email_spans(value, lambda s: _mask_value(unquote(s)))[0]
     masked = replace_email_spans(masked, _mask_value)[0]
     if masked == value:
         return _REDACTED
     decoded = _decode_or_none(masked)
-    if decoded is None or len(_UNMASKED_AT_RE.findall(decoded)) > len(
-        _UNMASKED_AT_RE.findall(masked)
-    ):
+    if decoded is None or contains_email(decoded) or contains_encoded_email(decoded):
         return _REDACTED
     return masked
 
