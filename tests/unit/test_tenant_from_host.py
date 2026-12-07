@@ -20,6 +20,14 @@ def test_default_resolves_subdomain() -> None:
     assert resolve_tenant_id(_req()) == "acme"
 
 
+@pytest.mark.parametrize(
+    ("host", "expected"),
+    [("example.com.", None), ("example.com.:8000", None), ("acme.example.com.", "acme")],
+)
+def test_trailing_dot_host_resolves_like_the_plain_name(host: str, expected: str | None) -> None:
+    assert resolve_tenant_id(_req(host)) == expected
+
+
 def test_off_ignores_host(observe_kit_settings: Any) -> None:
     with observe_kit_settings({"TENANT_FROM_HOST": False}):
         assert resolve_tenant_id(_req()) is None

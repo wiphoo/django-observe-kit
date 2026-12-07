@@ -107,7 +107,8 @@ def resolve_tenant_id(request: RequestType) -> Optional[str]:
         return None
     host = safe_get_host(request)
     if host and "." in host and not _is_ip_host(host):
-        parts = host.split(".")
+        # A fully qualified name ("example.com.") is the same host without its final dot.
+        parts = host.partition(":")[0].rstrip(".").split(".")
         # Only treat as subdomain if there are at least 3 parts (subdomain.domain.tld)
         # or if it's clearly a subdomain pattern (not just domain.tld)
         if len(parts) >= 3:
