@@ -249,6 +249,9 @@ WAGTAIL_DELETED = Counter("wagtail_pages_deleted_total", "Wagtail pages deleted"
 AUDIT_EVENTS = Counter("audit_events_total", "Total audit events emitted", ["tenant"])
 
 
+_METHOD_LABELS = frozenset("GET HEAD POST PUT PATCH DELETE OPTIONS TRACE CONNECT".split())
+
+
 def observe_request(
     method: str,
     route: str,
@@ -262,6 +265,8 @@ def observe_request(
     route_label = route_guard.admit(route)
     tenant_label = tenant_guard.admit(tenant or "unknown")
     status_label = str(status)
+    if method not in _METHOD_LABELS:
+        method = "_OTHER"
     HTTP_REQUESTS_TOTAL.labels(method, route_label, status_label, tenant_label).inc()
     histograms = _get_histograms()
     histograms.http_duration.labels(method, route_label, status_label, tenant_label).observe(
@@ -339,7 +344,16 @@ def _check_metrics_auth(request: Any) -> Optional[Any]:
         parts = header.split(None, 1)
         if len(parts) == 2 and parts[0].lower() == "bearer":
             provided = parts[1]
-        if expected and provided and hmac.compare_digest(expected, provided):
+        # compare_digest rejects non-ASCII str, so compare bytes. Django decodes header
+        # bytes as latin-1; the configured token is matched against its UTF-8 bytes.
+        if (
+            expected
+            and provided
+            and hmac.compare_digest(
+                expected.encode("utf-8", "surrogateescape"),
+                provided.encode("latin-1", "backslashreplace"),
+            )
+        ):
             return None
         return HttpResponse(status=401)
 
