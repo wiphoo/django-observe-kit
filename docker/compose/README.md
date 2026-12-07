@@ -93,7 +93,7 @@ make integration-clean
 
 ## Port Strategy
 
-This stack uses a **shifted port strategy** (inspired by Forma's approach) to minimize conflicts with other services:
+This stack uses a **shifted port strategy** to minimize conflicts with other services:
 
 - **ClickHouse ports are shifted**: `28123` (HTTP) and `29000` (Native) instead of standard `8123` and `9000`
 - **OTEL Collector ports remain standard**: `4317` (gRPC) and `4318` (HTTP) - less likely to conflict
