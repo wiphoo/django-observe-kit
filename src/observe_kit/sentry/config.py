@@ -71,7 +71,13 @@ from .scrub.bare_credentials import redact_bare_credentials
 from .scrub.constants import REDACTED
 from .scrub.decode import bounded_unquote as _bounded_unquote
 from .scrub.decode import decode_or_none, decode_scan, scan_exhausted, unquote_n
-from .scrub.emails import _dedupe_masked_key, _mask_email_key, _mask_emails, _mask_emails_in_leaves
+from .scrub.emails import (
+    _dedupe_masked_key,
+    _mask_email_key,
+    _mask_emails,
+    _mask_emails_in_leaves,
+    trim_masked_names_in_place,
+)
 from .scrub.locate import _USERINFO_SLASHES_RE as _NESTED_USERINFO_RE
 from .scrub.locate import (
     ALL_KINDS,
@@ -3185,6 +3191,7 @@ def scrub_event(
             masked = frozenset(masked | {"ip_address"})
         _hash_ip_fields(event, hash_salt, masked)
 
+    trim_masked_names_in_place(event)
     return event
 
 
