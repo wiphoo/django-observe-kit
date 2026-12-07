@@ -6,6 +6,8 @@ All notable changes to this project will be documented in this file.
 
 ### Upgrade notes
 
+- **Breaking: Django 4.2 is no longer supported.** The minimum is now Django 5.2 (`Django>=5.2`). Upgrade Django before upgrading Observe Kit.
+- **Minimum Django REST framework is now 3.18.2 (`djangorestframework>=3.18.2`, was `>=3.16`).** Raise any pin or constraint that holds it below that before upgrading.
 - **The `wagtail` extra now requires `wagtail>=7.4.3` (was `>=7.4.2`).** Raise any pin or constraint that holds Wagtail below that before upgrading.
 
 - **Middleware-order problems are now the system check `observe_kit.W003`, not startup log lines (#324).** `manage.py check --fail-level WARNING` in CI now fails for an app whose observe_kit `MIDDLEWARE` is misordered or missing a required entry. Set `SILENCED_SYSTEM_CHECKS = ["observe_kit.W003"]` to silence it, or `VALIDATE_MIDDLEWARE_ORDER=False` to skip the validation. The `observe_kit.apps` startup warnings are gone, so log-based alerts on them stop firing.

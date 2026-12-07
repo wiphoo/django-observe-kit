@@ -28,7 +28,6 @@ classifiers = [
     "Development Status :: 4 - Beta",
     "Environment :: Web Environment",
     "Framework :: Django",
-    "Framework :: Django :: 4.2",
     "Framework :: Django :: 5.2",
     "Framework :: Django :: 6.0",
     "Framework :: Django :: 6.1",
@@ -45,12 +44,8 @@ classifiers = [
     "Typing :: Typed",
 ]
 dependencies = [
-    # Django 5.2 LTS or later is recommended. 4.2 LTS is supported for compatibility
-    # only: it reached end of life on 2026-04-07, 4.2.30 is its last release (see
-    # SECURITY.md). 5.0 and 5.1 are not supported. DRF 3.18 requires Django>=5.2,
-    # so resolvers pick DRF 3.17.x or older for Django 4.2.
-    "Django>=4.2.30,!=5.0.*,!=5.1.*",
-    "djangorestframework>=3.16",
+    "Django>=5.2",
+    "djangorestframework>=3.18.2",
     "prometheus-client>=0.26.0",
     "opentelemetry-sdk>=1.38.0",
     "opentelemetry-exporter-otlp>=1.44.0",
@@ -65,7 +60,6 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
-# wagtail 7.4 requires Django>=5.2, so this extra cannot be installed on Django 4.2.
 wagtail = ["wagtail>=7.4.3"]
 
 [project.urls]

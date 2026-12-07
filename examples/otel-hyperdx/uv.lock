@@ -85,8 +85,8 @@ dependencies = [
 
 [package.metadata]
 requires-dist = [
-    { name = "django", specifier = ">=4.2.30,!=5.0.*,!=5.1.*" },
-    { name = "djangorestframework", specifier = ">=3.16" },
+    { name = "django", specifier = ">=5.2" },
+    { name = "djangorestframework", specifier = ">=3.18.2" },
     { name = "opentelemetry-exporter-otlp", specifier = ">=1.44.0" },
     { name = "opentelemetry-instrumentation-logging", specifier = ">=0.61b0" },
     { name = "opentelemetry-sdk", specifier = ">=1.38.0" },
@@ -143,7 +143,7 @@ dev = [
 requires-dist = [
     { name = "django", specifier = ">=5.2" },
     { name = "django-observe-kit", editable = "../../" },
-    { name = "djangorestframework", specifier = ">=3.14,<4.0" },
+    { name = "djangorestframework", specifier = ">=3.18.2,<4.0" },
     { name = "opentelemetry-sdk", specifier = "==1.45.2" },
 ]
 
