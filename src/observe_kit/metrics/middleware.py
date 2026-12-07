@@ -30,7 +30,7 @@ class PrometheusRequestMiddleware(MiddlewareMixin):
         self._exclude = matcher_for_signal(get_observe_kit_settings(), "metrics")
 
     def __call__(self, request: "HttpRequest") -> Any:
-        if iscoroutinefunction(self):  # Django 4.2 has no ``async_mode``
+        if iscoroutinefunction(self):  # async path
             return super().__call__(request)  # coroutine; __acall__ owns the release
         try:
             return super().__call__(request)

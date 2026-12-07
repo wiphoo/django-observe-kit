@@ -3,7 +3,7 @@
 [![CI](https://github.com/wiphoo/django-observe-kit/actions/workflows/ci.yml/badge.svg)](https://github.com/wiphoo/django-observe-kit/actions/workflows/ci.yml)
 [![PyPI](https://img.shields.io/pypi/v/django-observe-kit.svg)](https://pypi.org/project/django-observe-kit/)
 [![Python versions](https://img.shields.io/pypi/pyversions/django-observe-kit.svg)](https://pypi.org/project/django-observe-kit/)
-[![Django 4.2 | 5.2+](https://img.shields.io/badge/django-4.2%20%7C%205.2+-green.svg)](https://www.djangoproject.com/)
+[![Django 5.2+](https://img.shields.io/badge/django-5.2+-green.svg)](https://www.djangoproject.com/)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](https://github.com/wiphoo/django-observe-kit/blob/main/LICENSE)
 
 Drop-in observability toolkit for Django/DRF/Wagtail: request context, structured JSON logging, OpenTelemetry tracing, Prometheus metrics, Sentry, and audit logs, with PII rules for the data Observe Kit collects.
@@ -42,9 +42,8 @@ Read all [known limitations](https://github.com/wiphoo/django-observe-kit/blob/m
 ## Requirements
 
 - Python 3.10 or later
-- Django 5.2 or later (recommended), or Django 4.2.30, and Django REST framework 3.16 or later (installed as a dependency). Django 5.0 and 5.1 are not supported.
-- Keep Django and Django REST framework on the latest patch release of a series that still receives security fixes. These minimums are not security recommendations: they allow releases with known security advisories. Follow [Django's security releases](https://www.djangoproject.com/weblog/) and the [DRF release notes](https://www.django-rest-framework.org/community/release-notes/). On Django 4.2 the latest patch release is not enough (see below)
-- **Django 4.2 is end-of-life** (since 2026-04-07). It is supported for compatibility only, and both it and the newest DRF that runs on it have [security advisories with no fix](https://github.com/wiphoo/django-observe-kit/blob/main/SECURITY.md#django-42). Upgrade to Django 5.2 or later. To stay on 4.2 for now, keep it pinned (`pip install "Django~=4.2.30" django-observe-kit`), so that DRF 3.17 or older is selected and Django is not moved to a newer series. The `wagtail` extra cannot be installed on Django 4.2.
+- Django 5.2 or later and Django REST framework 3.18.2 or later (installed as a dependency)
+- Keep Django and Django REST framework on the latest patch release of a series that still receives security fixes. These minimums are not security recommendations: they allow releases with known security advisories. Follow [Django's security releases](https://www.djangoproject.com/weblog/) and the [DRF release notes](https://www.django-rest-framework.org/community/release-notes/).
 - `sentry-sdk` 2.x only (`>=2.66.1,<3`, installed as a dependency)
 - For the `wagtail` extra, Python 3.11.5 or later is recommended: older interpreters resolve [releases with security advisories](https://github.com/wiphoo/django-observe-kit/blob/main/docs/pii.md#wagtail-extra-on-older-python)
 
