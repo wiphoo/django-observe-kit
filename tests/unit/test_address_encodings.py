@@ -1,10 +1,10 @@
-"""The scrubber handles more text encodings."""
+"""Email masking handles more text encodings."""
 
 from __future__ import annotations
 
 import json
 import logging
-from typing import Any, Dict
+from typing import Any, Callable, Dict, Tuple
 
 import pytest
 from django.http import HttpResponseNotFound
@@ -14,6 +14,8 @@ from django.utils.log import log_response
 from observe_kit.logging.config import RequestFormatter
 from observe_kit.pii_rules import _mask_value, replace_email_spans, replace_encoded_email_spans
 from observe_kit.sentry.config import scrub_event
+
+Replace = Callable[[str, Callable[[str], str]], Tuple[str, int]]
 
 ODD = "\ud800"
 URL = f"/p?email=alice@example.com&x={ODD}"
@@ -30,14 +32,14 @@ URL = f"/p?email=alice@example.com&x={ODD}"
         {"extra": {f"k{ODD}": URL}},
     ],
 )
-def test_event_with_any_code_point_is_scrubbed(event: Dict[str, Any]) -> None:
+def test_events_accept_any_code_point(event: Dict[str, Any]) -> None:
     result = scrub_event(event)
 
     assert result is not None
     assert "alice@" not in json.dumps(result)
 
 
-def test_log_record_with_any_code_point_is_formatted() -> None:
+def test_log_records_accept_any_code_point() -> None:
     record = logging.makeLogRecord({"msg": "got %s", "args": (URL,), "levelname": "ERROR"})
 
     line = RequestFormatter().format(record)
@@ -52,21 +54,21 @@ def test_log_record_with_any_code_point_is_formatted() -> None:
         (r"john.jos\xe9@example.com", "j***@example.com"),
         (r"john\u0e21smith@example.com", "j***@example.com"),
         (r"john\U0001f600@example.com", "j***@example.com"),
-        (r"john@jos\xe9.example.com", r"j***@jos\xe9.example.com"),
-        (r"john@example.\u0e44\u0e17\u0e22", r"j***@example.\u0e44\u0e17\u0e22"),
+        (r"john@jos\xe9.example.com", "***"),
+        (r"john@example.\u0e44\u0e17\u0e22", "***"),
     ],
 )
-def test_escape_sequences_belong_to_the_address(text: str, expected: str) -> None:
+def test_address_encodings(text: str, expected: str) -> None:
     assert replace_email_spans(text, _mask_value)[0] == expected
 
 
-def test_escape_sequences_in_percent_encoded_address() -> None:
+def test_percent_address_encodings() -> None:
     text = r"john.jos\xe9%40jos\xe9.com"
 
     assert replace_encoded_email_spans(text, lambda _: "X")[0] == "X"
 
 
-def test_log_response_argument_is_masked(caplog: pytest.LogCaptureFixture) -> None:
+def test_address_encodings_in_log_response(caplog: pytest.LogCaptureFixture) -> None:
     request = RequestFactory().get("/u/john.josé@example.com")
     with caplog.at_level(logging.WARNING, logger="django.request"):
         log_response(
@@ -81,3 +83,16 @@ def test_log_response_argument_is_masked(caplog: pytest.LogCaptureFixture) -> No
 
     assert "/u/j***@example.com" in line
     assert "john" not in line
+
+
+@pytest.mark.parametrize("joiner", [r"\u2014", r"\xa0", r"\U0001f600"])
+@pytest.mark.parametrize("second", ["bob.smith", "bob+smith"])
+@pytest.mark.parametrize(
+    ("at", "replace"), [("@", replace_email_spans), ("%40", replace_encoded_email_spans)]
+)
+def test_adjacent_addresses(joiner: str, second: str, at: str, replace: Replace) -> None:
+    text = f"alice{at}corp.com{joiner}{second}{at}corp.com"
+
+    result = replace(text, lambda _: "X")[0]
+
+    assert result == "XX"

@@ -19,8 +19,7 @@ All notable changes to this project will be documented in this file.
 
 - A request passed as a log argument (`LOGGER.error("hit %s", request)`, or in a single mapping argument) is now logged as `<METHOD path>` instead of its repr, so the query string no longer reaches the message, Sentry's `logentry` or breadcrumbs at any PII level; the logged message text changes accordingly. A request already formatted into the message or nested in another argument is not reduced.
 - The Sentry scrubber redacts a URL path more reliably when an email address in it is still encoded after the decode limit (part of #95).
-- The scrubber and log formatter handle more text encodings in strings and URLs.
-- Email masking covers addresses written with backslash escape sequences, as in Django's request log messages.
+- Email masking handles more text encodings.
 
 ### Changed
 

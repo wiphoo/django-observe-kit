@@ -93,7 +93,7 @@ class ConfigurationError(ValueError):
     pass
 
 
-# surrogatepass: a lone surrogate (valid in a JSON body) must not raise.
+# Accept any code point.
 _quote = partial(quote, errors="surrogatepass")
 _quote_plus = partial(quote_plus, errors="surrogatepass")
 
