@@ -55,6 +55,7 @@ django.setup()
 
 from django.contrib.auth.models import User
 from django.core.management import call_command
+from django.db import connection
 from django.test import Client
 from django.urls import include, path
 from django.utils import timezone
@@ -72,9 +73,24 @@ root = Page.objects.get(depth=1)
 METRICS = {"publish": "published", "unpublish": "unpublished", "delete": "deleted"}
 
 
-def make(parent, slug, live):
+class TopPage(Page):
+    class Meta:
+        app_label = "observe_kit"
+
+
+class ChildPage(Page):
+    class Meta:
+        app_label = "observe_kit"
+
+
+with connection.schema_editor() as editor:
+    editor.create_model(TopPage)
+    editor.create_model(ChildPage)
+
+
+def make(parent, slug, live, cls=Page):
     parent = Page.objects.get(pk=parent.pk)
-    return parent.add_child(instance=Page(title=slug, slug=slug, live=live))
+    return parent.add_child(instance=cls(title=slug, slug=slug, live=live))
 
 
 def counts():
@@ -146,6 +162,20 @@ for action in ("unpublish", "delete"):
         else:
             single(key, action, pages, {"include_descendants": "on"})
 
+for mode in ("bulk", "single"):
+    for action in ("unpublish", "delete"):
+        key = f"typed-{mode}-{action}"
+        top = make(root, f"{key}-top", True, TopPage)
+        pages = {"top": top, "child": make(top, f"{key}-child", True, ChildPage)}
+        add_alias(pages, key)
+        again = make(root, f"{key}-again", True)
+        source = Page.objects.get(pk=pages["alias"].pk).specific
+        pages["alias2"] = source.create_alias(parent=again, update_slug=f"{key}-alias2")
+        if mode == "bulk":
+            bulk(key, action, pages, ["top"], True)
+        else:
+            single(key, action, pages, {"include_descendants": "on"})
+
 pages = tree("single-only", True)
 single("single-unpublish-only", "unpublish", pages, {})
 pages = {"top": make(root, "single-leaf", True)}
@@ -185,6 +215,15 @@ TREE = ["top", "child"]
         ("alias-single-unpublish", {"unpublish": [*TREE, "alias"]}),
         ("alias-bulk-delete", {"delete": TREE, "unpublish": ["alias"]}),
         ("alias-single-delete", {"delete": TREE, "unpublish": ["alias"]}),
+        # Pages of different types, and an alias of an alias.
+        *[
+            (f"typed-{mode}-unpublish", {"unpublish": [*TREE, "alias", "alias2"]})
+            for mode in ("bulk", "single")
+        ],
+        *[
+            (f"typed-{mode}-delete", {"delete": TREE, "unpublish": ["alias", "alias2"]})
+            for mode in ("bulk", "single")
+        ],
         ("single-unpublish-only", {"unpublish": ["top"]}),
         ("single-leaf-delete", {"delete": ["top"]}),
     ],

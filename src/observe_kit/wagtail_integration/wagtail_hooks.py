@@ -125,7 +125,10 @@ if importlib.util.find_spec("wagtail"):
         snapshot = getattr(request, "observe_kit_snapshot", None)
         if not isinstance(snapshot, tuple):
             return
-        for action, other in _changed(action_type, snapshot, type(page), set()):
+        from wagtail.models import Page
+
+        # The base model: type(page) would only find pages of that one type.
+        for action, other in _changed(action_type, snapshot, Page, set()):
             if other.pk != page.pk:
                 _record(request, other, action)
 
