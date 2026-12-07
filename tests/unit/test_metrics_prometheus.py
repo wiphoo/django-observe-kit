@@ -2,8 +2,26 @@
 
 import pytest
 from django.test import RequestFactory
+from prometheus_client import REGISTRY
 
 from observe_kit.metrics.prometheus import metrics_view, observe_request
+
+
+@pytest.mark.parametrize(
+    ("method", "label"),
+    [
+        *((m, m) for m in "GET HEAD POST PUT PATCH DELETE OPTIONS TRACE CONNECT".split()),
+        ("PROPFIND", "_OTHER"),
+        ("get", "_OTHER"),
+        ("unknown", "_OTHER"),
+    ],
+)
+def test_metric_method_label_uses_a_fixed_set(method: str, label: str) -> None:
+    labels = {"method": label, "route": "/method-set", "status": "200", "tenant": "unknown"}
+    names = ("http_requests_total", "http_request_duration_seconds_count")
+    before = [REGISTRY.get_sample_value(n, labels) or 0 for n in names]
+    observe_request(method, "/method-set", 200, 0.1, None, 0, 0.0)
+    assert [REGISTRY.get_sample_value(n, labels) for n in names] == [v + 1 for v in before]
 
 
 @pytest.fixture
