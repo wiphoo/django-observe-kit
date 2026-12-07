@@ -381,8 +381,13 @@ def sanitizing() -> bool:
     return get_pii_config().get_level(PII_SINK_LOGS) != PiiLevel.NONE
 
 
+_PLAIN = frozenset({str, int, float, bool, type(None)})
+
+
 def _request_label(value: Any) -> Optional[str]:
     """``<METHOD path>`` if ``value`` is a Django or DRF request, else ``None``. Never raises."""
+    if type(value) in _PLAIN:  # exact builtin scalars only; subclasses take the full check
+        return None
     try:
         value = getattr(value, "_request", value)  # a DRF ``Request`` wraps the Django one
         if not isinstance(value, HttpRequest):
@@ -402,6 +407,8 @@ def _reduce_args(args: Any) -> Any:
     elif isinstance(args, dict):
         items = args.values()
     else:
+        return args
+    if _PLAIN.issuperset(map(type, items)):  # the common case, no label work
         return args
     labels = [_request_label(item) for item in items]
     if all(label is None for label in labels):

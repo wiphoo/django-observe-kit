@@ -682,6 +682,6 @@ def test_request_log_argument_reducer_failure_leaves_the_record(
     def boom(*_: Any, **__: Any) -> Any:
         raise RuntimeError("boom")
 
-    monkeypatch.setattr(log_sanitize.copy, "copy", boom)
+    monkeypatch.setattr(log_sanitize, "_request_label", boom)
     assert log_sanitize.reduce_request_extra(record) is record
     assert record.args == (request,)

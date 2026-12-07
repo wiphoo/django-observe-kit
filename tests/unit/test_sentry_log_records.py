@@ -534,7 +534,7 @@ def test_request_extra_is_method_and_path_only_in_sentry(sentry: Sentry, level: 
         assert QUERY not in text
 
 
-@pytest.mark.parametrize("level", [PiiLevel.NONE, PiiLevel.BASIC])
+@pytest.mark.parametrize("level", [PiiLevel.NONE, PiiLevel.BASIC, PiiLevel.SENSITIVE])
 @pytest.mark.parametrize("mapping", [False, True], ids=["tuple", "mapping"])
 def test_request_log_argument_is_method_and_path_only_in_sentry(
     sentry: Sentry, level: PiiLevel, mapping: bool
