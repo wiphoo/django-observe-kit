@@ -26,6 +26,7 @@ from .constants import WS_SPLIT_RE as _WS_SPLIT_RE
 from .decode import MAX_DECODE_PASSES as _MAX_NESTED_URL_DECODE_PASSES
 from .decode import decode_or_none as _decode_or_none
 from .decode import decode_until as _decode_until
+from .decode import still_encoded as _still_encoded
 
 _UNMASKED_AT_RE = re.compile(r"(?<!\*\*\*)(?<!\[Filtered\])@")
 # A run of name characters (a literal backslash escape counts as one) and an optional
@@ -191,7 +192,7 @@ def _mask_emails(value: Any, redact_on_exhaust: bool = True) -> Any:
         if not redact_on_exhaust:
             return _mask_emails_basic(value)
         return _REDACTED
-    if unquote(encoded) != encoded:
+    if _still_encoded(encoded):
         # Still percent-encoded after the passes above. Bounded-decode to see
         # whether the encoding actually hides an email before destroying context.
         # A lone ``%25`` — a benign *doubly-encoded percent* like

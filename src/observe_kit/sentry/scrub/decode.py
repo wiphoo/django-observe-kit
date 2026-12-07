@@ -19,6 +19,10 @@ from urllib.parse import unquote
 MAX_DECODE_PASSES = 5
 
 
+def _never(_: str) -> bool:
+    return False
+
+
 def bounded_unquote(value: str) -> Tuple[str, bool]:
     """Percent-decode up to :data:`MAX_DECODE_PASSES`.
 
@@ -26,13 +30,8 @@ def bounded_unquote(value: str) -> Tuple[str, bool]:
     reached while the value was *still changing* — callers treat that as a
     conservative redaction signal for security-sensitive fragments.
     """
-    decoded = value
-    for _ in range(MAX_DECODE_PASSES):
-        nxt = unquote(decoded)
-        if nxt == decoded:
-            return decoded, False
-        decoded = nxt
-    return decoded, still_encoded(decoded)
+    decoded, _, capped = decode_scan(value, _never, check_original=False)
+    return decoded, scan_exhausted(decoded, capped)
 
 
 def still_encoded(decoded: str) -> bool:
