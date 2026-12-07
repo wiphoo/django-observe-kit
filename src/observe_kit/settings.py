@@ -285,7 +285,7 @@ class ObserveKitSettings:
     """Raw extra entries for Prometheus metrics only (added to :attr:`exclude_paths`)."""
 
     metrics_auth_explicit: bool = False
-    """True when ``METRICS_AUTH`` was set (dict key or env var) rather than defaulted."""
+    """True when ``METRICS_AUTH`` was set (non-``None`` dict value or env var), not defaulted."""
 
     @property
     def effective_pii_levels(self) -> Dict[str, str]:
@@ -450,7 +450,11 @@ def get_observe_kit_settings() -> ObserveKitSettings:
     extra_mask_fields = _as_frozenset_lower(_get("EXTRA_MASK_FIELDS", default=None))
     extra_hash_fields = _as_frozenset_lower(_get("EXTRA_HASH_FIELDS", default=None))
 
-    raw_metrics_auth = _get("METRICS_AUTH", "OBSERVE_KIT_METRICS_AUTH", "none")
+    # A ``None`` dict value counts as not set, so the env var and default still apply.
+    raw_metrics_auth = user_config.get("METRICS_AUTH")
+    if raw_metrics_auth is None:
+        raw_metrics_auth = os.environ.get("OBSERVE_KIT_METRICS_AUTH")
+    metrics_auth_explicit = raw_metrics_auth is not None
     # Normalise case and surrounding whitespace ("Token", " none "); anything else
     # fails closed rather than silently disabling authentication.
     metrics_auth = str(raw_metrics_auth).strip().lower() if raw_metrics_auth is not None else "none"
@@ -461,9 +465,6 @@ def get_observe_kit_settings() -> ObserveKitSettings:
         )
 
     raw_metrics_token = _get("METRICS_TOKEN", "OBSERVE_KIT_METRICS_TOKEN", None)
-    metrics_auth_explicit = "METRICS_AUTH" in user_config or (
-        os.environ.get("OBSERVE_KIT_METRICS_AUTH") is not None
-    )
     metrics_token = str(raw_metrics_token) if raw_metrics_token else None
 
     return ObserveKitSettings(
