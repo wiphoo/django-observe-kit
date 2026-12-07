@@ -11,6 +11,7 @@ from collections.abc import Hashable
 from dataclasses import dataclass, field, replace
 from datetime import date, datetime, timezone
 from decimal import Decimal
+from functools import partial
 from itertools import accumulate, groupby, islice
 from typing import (
     Any,
@@ -96,6 +97,11 @@ class ConfigurationError(ValueError):
     """Raised when configuration is invalid."""
 
     pass
+
+
+# Accept any code point.
+_quote = partial(quote, errors="surrogatepass")
+_quote_plus = partial(quote_plus, errors="surrogatepass")
 
 
 def _validate_dsn(dsn: str) -> None:
@@ -875,7 +881,7 @@ def _scrub_query_string(query_string: str, opts: _PiiOpts, depth: int = 0) -> st
             # cannot find another layer; the value is re-quoted to stay as parsed.
             # A pair the rules leave alone (a bare base64 token ``?dG9rZW4%3D``)
             # falls through and is re-emitted as written.
-            hidden = f"{rule_key}={quote_plus(value)}" if value else rule_key
+            hidden = f"{rule_key}={_quote_plus(value)}" if value else rule_key
             inner = parse_qsl(_scrub_query_string(hidden, opts, depth), keep_blank_values=True)
             if inner != parse_qsl(hidden, keep_blank_values=True):
                 scrubbed.extend(inner)
@@ -907,7 +913,7 @@ def _scrub_query_string(query_string: str, opts: _PiiOpts, depth: int = 0) -> st
             bare = not v and ("?" in scrubbed_key or "#" in scrubbed_key)
             scrubbed.append((scrubbed_key, None if bare else v))
     return "&".join(
-        quote_plus(k) if v is None else f"{quote_plus(k)}={quote_plus(v)}" for k, v in scrubbed
+        _quote_plus(k) if v is None else f"{_quote_plus(k)}={_quote_plus(v)}" for k, v in scrubbed
     )
 
 
@@ -2028,7 +2034,7 @@ def _whitespace_runs(text: str) -> List[str]:
 
 
 def _quote_whitespace(text: str) -> str:
-    return "".join(quote(p, safe="") if p[0].isspace() else p for p in _whitespace_runs(text))
+    return "".join(_quote(p, safe="") if p[0].isspace() else p for p in _whitespace_runs(text))
 
 
 def _scrub_whitespace_tokens(text: str, opts: _PiiOpts, depth: int, requote: bool = False) -> str:
@@ -2039,7 +2045,7 @@ def _scrub_whitespace_tokens(text: str, opts: _PiiOpts, depth: int, requote: boo
     parts = _whitespace_runs(text)
     for i, token in enumerate(parts):
         if token[0].isspace():
-            parts[i] = quote(token, safe="") if requote else token
+            parts[i] = _quote(token, safe="") if requote else token
             continue
         scrubbed = _scrub_carried_url(token, opts, depth)
         if scrubbed is not None:
@@ -2370,7 +2376,7 @@ def _scrub_structured_pair(key: Any, value: Any, opts: _PiiOpts) -> Optional[Tup
         return None
     if "%" not in key and not any(c in key for c in "?#&="):
         return None
-    query = f"{quote_plus(key)}={quote_plus(value)}"
+    query = f"{_quote_plus(key)}={_quote_plus(value)}"
     pairs = parse_qsl(_scrub_query_string(query, opts), keep_blank_values=True)
     if pairs == parse_qsl(query, keep_blank_values=True):
         return None
