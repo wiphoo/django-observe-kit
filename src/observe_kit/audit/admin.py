@@ -13,6 +13,9 @@ class AuditLogAdmin(admin.ModelAdmin):
     search_fields = ("action", "object_type", "tenant_id", "trace_id", "actor__username")
     list_filter = ("action",)
 
+    def has_add_permission(self, request: Any) -> bool:
+        return False
+
     def has_change_permission(self, request: Any, obj: Any = None) -> bool:
         return False
 
