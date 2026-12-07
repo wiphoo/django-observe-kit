@@ -164,10 +164,11 @@ def _process_event(event: Any, hint: Any) -> Any:
 
 
 class RequestExtraIntegration(Integration):
-    """At Sentry ``NONE``: only reduce a ``request`` extra to ``<METHOD path>``.
+    """At Sentry ``NONE``: only reduce a request to ``<METHOD path>``.
 
     The SDK would otherwise send the request repr, which includes the query string,
-    in event ``extra`` and breadcrumb ``data``. Nothing else is scrubbed here.
+    in event ``extra``, breadcrumb ``data`` and, for a request passed as a log argument,
+    the formatted message and params. Nothing else is scrubbed here.
     """
 
     identifier = "observe_kit_request_extra"
@@ -179,7 +180,11 @@ class RequestExtraIntegration(Integration):
     @staticmethod
     def before_breadcrumb(crumb: Dict[str, Any], hint: Dict[str, Any]) -> Optional[Dict[str, Any]]:
         try:
-            _reduce_in(crumb.get("data"), hint.get("log_record"))
+            record = hint.get("log_record")
+            _reduce_in(crumb.get("data"), record)
+            if record is not None and (clean := reduce_request_extra(record)) is not record:
+                if clean.args is not record.args:
+                    crumb["message"] = clean.getMessage()
         except Exception:  # noqa: BLE001 - never raise; the crumb is kept unchanged
             pass
         return crumb
@@ -193,7 +198,14 @@ def _reduce_in(target: Any, record: Optional[logging.LogRecord]) -> None:
 def _reduce_event_request(event: Any, hint: Any) -> Any:
     try:
         if sentry_sdk.get_client().get_integration(RequestExtraIntegration) is not None:
-            _reduce_in(event.get("extra"), hint.get("log_record"))
+            record = hint.get("log_record")
+            _reduce_in(event.get("extra"), record)
+            logentry = event.get("logentry")
+            if record is not None and isinstance(logentry, dict):
+                clean = reduce_request_extra(record)
+                if clean.args is not record.args:
+                    logentry["formatted"] = clean.getMessage()
+                    logentry["params"] = clean.args
     except Exception:  # noqa: BLE001 - never raise; the event is kept unchanged
         pass
     return event

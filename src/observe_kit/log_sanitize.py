@@ -381,24 +381,56 @@ def sanitizing() -> bool:
     return get_pii_config().get_level(PII_SINK_LOGS) != PiiLevel.NONE
 
 
-def reduce_request_extra(record: logging.LogRecord) -> logging.LogRecord:
-    """Replace a ``request`` extra (Django sets it on every 4xx/5xx) by ``<METHOD path>``.
-
-    The request repr carries the query string. Done at every PII level, ``NONE`` included.
-    Anything that is not a request is left alone, and so is a record whose ``request`` cannot
-    be inspected. Never raises.
-    """
+def _request_label(value: Any) -> Optional[str]:
+    """``<METHOD path>`` if ``value`` is a Django or DRF request, else ``None``. Never raises."""
     try:
-        value = record.__dict__.get("request")
         value = getattr(value, "_request", value)  # a DRF ``Request`` wraps the Django one
         if not isinstance(value, HttpRequest):
-            return record
+            return None
         try:
-            label = f"<{value.method} {value.path}>"
+            return f"<{value.method} {value.path}>"
         except Exception:  # noqa: BLE001
-            label = "<request>"
+            return "<request>"
+    except Exception:  # noqa: BLE001
+        return None
+
+
+def _reduce_args(args: Any) -> Any:
+    """``args`` with each request replaced by its label, or ``args`` itself if none is one."""
+    if isinstance(args, tuple):
+        items: Any = args
+    elif isinstance(args, dict):
+        items = args.values()
+    else:
+        return args
+    labels = [_request_label(item) for item in items]
+    if all(label is None for label in labels):
+        return args
+    if isinstance(args, tuple):
+        return tuple(label or item for label, item in zip(labels, args))
+    return {k: label or v for (k, v), label in zip(args.items(), labels)}
+
+
+def reduce_request_extra(record: logging.LogRecord) -> logging.LogRecord:
+    """Replace a request by ``<METHOD path>`` in the ``request`` extra and in ``args``.
+
+    The request repr carries the query string. Done at every PII level, ``NONE`` included,
+    on a copy. ``args`` is reduced before the message is formatted (tuple items, or the
+    values of a single mapping); a request already formatted into ``msg`` is out of reach.
+    Anything that is not a request is left alone, and so is a record that cannot be
+    inspected. Never raises.
+    """
+    try:
+        data = record.__dict__
+        label = _request_label(data.get("request"))
+        args = data.get("args")
+        reduced = _reduce_args(args) if args else args
+        if label is None and reduced is args:
+            return record
         clean = copy.copy(record)
-        clean.__dict__["request"] = label
+        if label is not None:
+            clean.__dict__["request"] = label
+        clean.args = reduced
         return clean
     except Exception:  # noqa: BLE001 - never raise from inside logging
         return record
