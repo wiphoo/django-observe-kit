@@ -21,6 +21,13 @@ from typing import (
 
 from .conf import BODY_REDACTED, DEFAULT_PII_LEVELS, DROP_HEADERS, HASH_FIELDS, MASK_FIELDS
 
+# A literal backslash escape (``\xNN`` / ``\uNNNN`` / ``\UNNNNNNNN``), as left by
+# ``unicode_escape`` (Django's ``log_response``). It counts as one email character.
+# No character class below holds a backslash, so the alternation stays linear.
+_ESC = r"\\(?:x[0-9A-Fa-f]{2}|u[0-9A-Fa-f]{4}|U[0-9A-Fa-f]{8})"
+_LABEL = rf"(?:[\w\-]|{_ESC})"
+_LOCAL_ATOM = rf"(?:[\w.%!$'^`{{|}}~+\-]|{_ESC})"
+
 # A *bare* email address, anchored at both ends. ``_mask_value`` only keeps the
 # domain visible when the whole value is a lone email — otherwise the text after
 # the ``@`` is not a plain domain and masking just the local part would leak it
@@ -31,7 +38,7 @@ from .conf import BODY_REDACTED, DEFAULT_PII_LEVELS, DROP_HEADERS, HASH_FIELDS, 
 # domain literal (``[192.0.2.1]`` / ``[IPv6:…]``). The ``\Z`` anchor is what
 # actually distinguishes a lone email from ``email + trailing secret``.
 _BARE_EMAIL_RE = re.compile(
-    r'(?:"(?:[^"\\]|\\.)+"|[^\s@]+)@(?:[\w\-]+(?:\.[\w\-]+)*\.[\w\-]{2,}|\[[^\[\]\s]+\])\Z'
+    rf'(?:"(?:[^"\\]|\\.)+"|[^\s@]+)@(?:{_LABEL}+(?:\.{_LABEL}+)*\.{_LABEL}{{2,}}|\[[^\[\]\s]+\])\Z'
 )
 
 # Matches an email address embedded in free-text message fields. Supports
@@ -58,15 +65,16 @@ _BARE_EMAIL_RE = re.compile(
 # *embedded* matching in prose (via the scanners below) and accepts single-label
 # domains, whereas the bare matcher is whole-value anchored for ``_mask_value``. Both
 # live here so email grammar has a single owning module.
-_EMAIL_DOMAIN = r"(?:[\w.\-]+\.[^\W\d_]{2,}|\[[^\[\]\s]+\]|[^\W\d_]+)"
+_LETTER = rf"(?:[^\W\d_]|{_ESC})"
+_EMAIL_DOMAIN = rf"(?:(?:[\w.\-]|{_ESC})+\.{_LETTER}{{2,}}|\[[^\[\]\s]+\]|{_LETTER}+)"
 # Whole-value check only (``.fullmatch``): one attempt from index 0, so linear. Never call
 # ``finditer``/``search``/``sub`` on it: those retry the local part from every index and
 # are quadratic; use ``find_email_spans`` / ``replace_email_spans`` (#214).
-_EMAIL_FULLMATCH_RE = re.compile(r"(?:\"(?:[^\"\\]|\\.)+\"|[\w.%!$'^`{|}~+\-]+)@" + _EMAIL_DOMAIN)
+_EMAIL_FULLMATCH_RE = re.compile(rf"(?:\"(?:[^\"\\]|\\.)+\"|{_LOCAL_ATOM}+)@" + _EMAIL_DOMAIN)
 
 
 _EMAIL_TAIL_RE = re.compile("@" + _EMAIL_DOMAIN)
-_EMAIL_LOCAL_RUN_RE = re.compile(r"[\w.%!$'^`{|}~+\-]+")
+_EMAIL_LOCAL_RUN_RE = re.compile(_LOCAL_ATOM + "+")
 _QUOTED_BODY_RE = re.compile(r'(?:[^"\\]|\\.)*')
 
 
@@ -141,13 +149,13 @@ def find_email_spans(text: str) -> Iterator[Tuple[int, int]]:
 # recoverable ``alice.smith%2B`` prefix) or stop before an encoded domain dot /
 # encoded TLD (leaving the address recoverable). ``unquote`` then decodes the
 # whole matched token before masking.
-_ENC_LOCAL_RUN_RE = re.compile(r"(?:[\w.!$'^`{|}~+\-]|%(?!40)[0-9A-Fa-f]{2})+")
+_ENC_LOCAL_RUN_RE = re.compile(rf"(?:[\w.!$'^`{{|}}~+\-]|%(?!40)[0-9A-Fa-f]{{2}}|{_ESC})+")
 # Domain tokens after ``%40``: a label item, a label separator (``.`` / ``%2E``) and a
 # TLD item. ``%2E`` is both a label item and a separator, which made the original
 # ``(?:(?:ITEM)+(?:SEP))+(?:TLD){2,}`` pattern exponential on ``"a%40" + "1%2E" * n``.
-_ENC_ITEM_RE = re.compile(r"[\w\-]|%(?!40)[0-9A-Fa-f]{2}")
+_ENC_ITEM_RE = re.compile(rf"{_LABEL}|%(?!40)[0-9A-Fa-f]{{2}}")
 _ENC_SEP_RE = re.compile(r"\.|%2[Ee]")
-_ENC_TLD_RE = re.compile(r"[^\W\d_]|%(?!40)[0-9A-Fa-f]{2}")
+_ENC_TLD_RE = re.compile(rf"{_LETTER}|%(?!40)[0-9A-Fa-f]{{2}}")
 
 
 def _encoded_domain_end(text: str, start: int) -> int:
