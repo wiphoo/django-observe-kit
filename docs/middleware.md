@@ -45,6 +45,8 @@ Django middleware semantics:
 
 > Optional middlewares (DRF) only need to be installed when the relevant framework is in use. The library imports them lazily and skips work when the framework is missing.
 
+> **No tracer provider installed:** `TraceContextMiddleware` still starts spans from a private SDK provider that has no processors, so `X-Trace-Id` and `trace_id` / `span_id` are present and valid but nothing is exported. Once your application installs a provider (for example through `init_tracing()`), its tracer is used instead.
+
 ## What runs when
 
 `TraceContext`, `RequestLogging` and `PrometheusRequest` each skip their own work for paths listed in `EXCLUDE_PATHS` (or their per-signal list); `RequestContext` always runs. See [Excluding paths](configuration.md#excluding-paths).
