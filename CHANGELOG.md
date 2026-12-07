@@ -37,6 +37,7 @@ All notable changes to this project will be documented in this file.
 - Docker Compose stacks and example run commands bind demo services to localhost. On Linux, the Grafana and Wagtail examples bind the app to the Docker bridge address so Prometheus can scrape it.
 - `RequestContextFilter` adds request fields only to lines logged inside a request, and `request_complete` has no nested `extra` object (#321).
 - Internal: the Sentry scrubber's decode-cap exhaustion policy (redact when the bounded percent-decode is still changing) is now defined once in `scrub/decode.py` (`decode_or_none`, `scan_exhausted`) and shared by its callers. No behaviour change (part of #95).
+- Internal: `bounded_unquote` now runs on `decode_scan`'s loop, and email masking uses the shared `still_encoded` check. No behaviour change (#95).
 - CI no longer runs the placeholder `E2E Tests` job, and the `e2e` pytest marker and `make test-e2e` target are removed (`tests/e2e` held no tests).
 
 ## [0.3.1] - 2026-12-06
