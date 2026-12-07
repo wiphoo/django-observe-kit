@@ -17,6 +17,9 @@ All notable changes to this project will be documented in this file.
 
 ### Fixed
 
+- Audit rows, metrics and log events from `observe_kit.wagtail_integration` now cover Wagtail's bulk publish, unpublish and delete actions, with one row per affected page, including affected descendants.
+- The audit log admin is read-only: it no longer offers adding rows.
+- A host name with a trailing dot (`example.com.`) gives the same tenant ID as without it.
 - A request passed as a log argument (`LOGGER.error("hit %s", request)`, or in a single mapping argument) is now logged as `<METHOD path>` instead of its repr, so the query string no longer reaches the message, Sentry's `logentry` or breadcrumbs at any PII level; the logged message text changes accordingly. A request already formatted into the message or nested in another argument is not reduced.
 - The Sentry scrubber redacts a URL path more reliably when an email address in it is still encoded after the decode limit (part of #95).
 

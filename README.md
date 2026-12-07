@@ -206,7 +206,7 @@ def approve_invoice(request, invoice):
 
 Audit rows are protected only against [ordinary ORM calls](https://github.com/wiphoo/django-observe-kit/blob/main/docs/pii.md#audit-sink).
 
-**Wagtail.** In an existing Wagtail project with the audit log enabled, add `"observe_kit.wagtail_integration"` to `INSTALLED_APPS` to audit and count page publish, unpublish and delete.
+**Wagtail.** In an existing Wagtail project with the audit log enabled, add `"observe_kit.wagtail_integration"` to `INSTALLED_APPS` to audit and count page publish, unpublish and delete from the Wagtail admin, including bulk actions. Scheduled publishing, workflow approval and publishing from code are not recorded.
 
 ## Documentation
 

@@ -61,6 +61,17 @@ def test_create_still_works() -> None:
     assert r.pk is not None
 
 
+def test_audit_log_admin_is_read_only() -> None:
+    from django.contrib import admin
+
+    from observe_kit.audit.admin import AuditLogAdmin
+
+    model_admin = AuditLogAdmin(AuditLog, admin.site)
+    assert model_admin.has_add_permission(None) is False
+    assert model_admin.has_change_permission(None) is False
+    assert model_admin.has_delete_permission(None) is False
+
+
 def test_manager_is_built_from_queryset() -> None:
     """The manager must surface AuditLogQuerySet's overrides so chained
     ``filter(...).delete()`` raises rather than silently passing through."""
