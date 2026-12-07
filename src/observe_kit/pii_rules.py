@@ -21,12 +21,6 @@ from typing import (
 
 from .conf import BODY_REDACTED, DEFAULT_PII_LEVELS, DROP_HEADERS, HASH_FIELDS, MASK_FIELDS
 
-# A literal backslash escape (``\xNN`` / ``\uNNNN`` / ``\UNNNNNNNN``) counts as one
-# email character.
-# No character class below holds a backslash, so the alternation stays linear.
-_ESC = r"\\(?:x[0-9A-Fa-f]{2}|u[0-9A-Fa-f]{4}|U[0-9A-Fa-f]{8})"
-_LOCAL_ATOM = rf"(?:[\w.%!$'^`{{|}}~+\-]|{_ESC})"
-
 # A *bare* email address, anchored at both ends. ``_mask_value`` only keeps the
 # domain visible when the whole value is a lone email — otherwise the text after
 # the ``@`` is not a plain domain and masking just the local part would leak it
@@ -72,30 +66,17 @@ _EMAIL_FULLMATCH_RE = re.compile(r"(?:\"(?:[^\"\\]|\\.)+\"|[\w.%!$'^`{|}~+\-]+)@
 
 
 _EMAIL_TAIL_RE = re.compile("@" + _EMAIL_DOMAIN)
-# The same tail with escapes as domain characters, used by the embedded scanner only.
-_LETTER = rf"(?:[^\W\d_]|{_ESC})"
-_ESC_TAIL_RE = re.compile(rf"@(?:(?:[\w.\-]|{_ESC})+\.{_LETTER}{{2,}}|\[[^\[\]\s]+\]|{_LETTER}+)")
-# Matches when the text after a domain leads to another ``@``: use the plain domain then.
-_NEXT_AT_RE = re.compile(rf"(?:[\w.!$'^`{{|}}~+\-]|%(?!40)|{_ESC})*(?:@|%40)")
-_EMAIL_LOCAL_RUN_RE = re.compile(_LOCAL_ATOM + "+")
+_EMAIL_LOCAL_RUN_RE = re.compile(r"[\w.%!$'^`{|}~+\-]+")
 _QUOTED_BODY_RE = re.compile(r'(?:[^"\\]|\\.)*')
-
-
-def _tail_end(text: str, start: int) -> int:
-    """End of the ``@domain`` at ``start``, or -1."""
-    tail = _ESC_TAIL_RE.match(text, start)
-    if tail is not None and _NEXT_AT_RE.match(text, tail.end()):
-        tail = _EMAIL_TAIL_RE.match(text, start)
-    return -1 if tail is None else tail.end()
 
 
 def _unquoted_groups(text: str) -> Iterator[Tuple[int, int, int]]:
     # (run start, run end, match end): every start in [run start, run end) shares the match end.
     for run in _EMAIL_LOCAL_RUN_RE.finditer(text):
         lo, hi = run.span()
-        end = _tail_end(text, hi)
-        if end >= 0:
-            yield lo, hi, end
+        tail = _EMAIL_TAIL_RE.match(text, hi)
+        if tail is not None:
+            yield lo, hi, tail.end()
 
 
 def _quoted_groups(text: str) -> Iterator[Tuple[int, int, int]]:
@@ -106,9 +87,9 @@ def _quoted_groups(text: str) -> Iterator[Tuple[int, int, int]]:
         body = _QUOTED_BODY_RE.match(text, i + 1)
         stop = body.end() if body is not None else i + 1  # ``*`` always matches
         if stop > i + 1 and stop < len(text) and text[stop] == '"':
-            end = _tail_end(text, stop + 1)
-            if end >= 0:
-                yield i, stop, end
+            tail = _EMAIL_TAIL_RE.match(text, stop + 1)
+            if tail is not None:
+                yield i, stop, tail.end()
         # Quotes before ``stop`` are escaped quotes of this scan and fail or match the
         # same way, so resume at ``stop``.
         i = text.find('"', stop)
@@ -160,20 +141,16 @@ def find_email_spans(text: str) -> Iterator[Tuple[int, int]]:
 # recoverable ``alice.smith%2B`` prefix) or stop before an encoded domain dot /
 # encoded TLD (leaving the address recoverable). ``unquote`` then decodes the
 # whole matched token before masking.
-_ENC_LOCAL_RUN_RE = re.compile(rf"(?:[\w.!$'^`{{|}}~+\-]|%(?!40)[0-9A-Fa-f]{{2}}|{_ESC})+")
+_ENC_LOCAL_RUN_RE = re.compile(r"(?:[\w.!$'^`{|}~+\-]|%(?!40)[0-9A-Fa-f]{2})+")
 # Domain tokens after ``%40``: a label item, a label separator (``.`` / ``%2E``) and a
 # TLD item. ``%2E`` is both a label item and a separator, which made the original
 # ``(?:(?:ITEM)+(?:SEP))+(?:TLD){2,}`` pattern exponential on ``"a%40" + "1%2E" * n``.
 _ENC_ITEM_RE = re.compile(r"[\w\-]|%(?!40)[0-9A-Fa-f]{2}")
 _ENC_SEP_RE = re.compile(r"\.|%2[Ee]")
 _ENC_TLD_RE = re.compile(r"[^\W\d_]|%(?!40)[0-9A-Fa-f]{2}")
-_ESC_ITEM_RE = re.compile(rf"{_ENC_ITEM_RE.pattern}|{_ESC}")
-_ESC_TLD_RE = re.compile(rf"{_ENC_TLD_RE.pattern}|{_ESC}")
 
 
-def _encoded_domain_end(
-    text: str, start: int, item_re: re.Pattern[str], tld_re: re.Pattern[str]
-) -> int:
+def _encoded_domain_end(text: str, start: int) -> int:
     """End of the encoded domain that follows ``%40`` (``start`` is after it), or -1.
 
     Same result as the backtracking pattern ``(?:ITEM+ SEP)+ TLD{2,}``: a depth-first
@@ -198,16 +175,16 @@ def _encoded_domain_end(
             continue
         if kind == "tld":
             end, count = p, 0
-            tld = tld_re.match(text, end)
+            tld = _ENC_TLD_RE.match(text, end)
             while tld is not None:
                 end, count = tld.end(), count + 1
-                tld = tld_re.match(text, end)
+                tld = _ENC_TLD_RE.match(text, end)
             if count >= 2:
                 return end
             continue
         # "start" / "item": one more item is preferred, then (after >= 1 item) a separator.
         pending: List[Tuple[str, int]] = []
-        item = item_re.match(text, p)
+        item = _ENC_ITEM_RE.match(text, p)
         if item is not None:
             pending.append(("item", item.end()))
         if kind == "item":
@@ -216,14 +193,6 @@ def _encoded_domain_end(
                 pending.append(("group", sep.end()))
         stack.extend(reversed(pending))
     return -1
-
-
-def _encoded_tail_end(text: str, start: int) -> int:
-    """Like :func:`_tail_end`, for the domain after ``%40``."""
-    end = _encoded_domain_end(text, start, _ESC_ITEM_RE, _ESC_TLD_RE)
-    if end >= 0 and _NEXT_AT_RE.match(text, end):
-        end = _encoded_domain_end(text, start, _ENC_ITEM_RE, _ENC_TLD_RE)
-    return end
 
 
 def find_encoded_email_spans(text: str) -> Iterator[Tuple[int, int]]:
@@ -240,7 +209,7 @@ def find_encoded_email_spans(text: str) -> Iterator[Tuple[int, int]]:
             continue
         if not text.startswith("%40", hi):
             continue
-        end = _encoded_tail_end(text, hi + 3)
+        end = _encoded_domain_end(text, hi + 3)
         if end < 0:
             continue
         yield max(lo, pos), end
