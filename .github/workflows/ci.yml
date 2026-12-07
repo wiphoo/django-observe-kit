@@ -107,7 +107,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        django: ["4.2", "5.2", "6.0", "6.1"]
+        django: ["5.2", "6.0", "6.1"]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
 
@@ -126,14 +126,6 @@ jobs:
 
       - name: Pin Django ${{ matrix.django }}
         run: uv pip install "Django~=${{ matrix.django }}.0"
-
-      # DRF 3.18, the locked wagtail and two of its dependencies require Django>=5.2.
-      - name: Make dependencies compatible with Django 4.2
-        if: matrix.django == '4.2'
-        run: |
-          uv pip uninstall wagtail django-filter django-treebeard
-          uv pip install "Django~=4.2.30" "djangorestframework~=3.17.2"
-          uv pip check
 
       - name: Run unit tests
         run: uv run --no-sync pytest tests/unit -q --no-cov
