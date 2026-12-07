@@ -31,7 +31,7 @@ _UNMASKED_AT_RE = re.compile(r"(?<!\*\*\*)(?<!\[Filtered\])@")
 # A run of name characters (a literal backslash escape counts as one) and an optional
 # partial escape before a mask. Optional, so each run is consumed once: linear.
 _REMAINDER_RE = re.compile(
-    r"((?:[\w.%!$'^`{|}~+\-]|\\(?:x[0-9A-Fa-f]{2}|u[0-9A-Fa-f]{4}|U[0-9A-Fa-f]{8}))*)"
+    r"((?:[\w.%!$'^`{|}~+\-]+|\\(?:x[0-9A-Fa-f]{2}|u[0-9A-Fa-f]{4}|U[0-9A-Fa-f]{8}))*)"
     r"(\\[xuU](?=\*\*\*@))?"
 )
 

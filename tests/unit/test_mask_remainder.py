@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import logging
+import tracemalloc
 
 import pytest
 from django.http import HttpResponseNotFound
@@ -73,3 +74,15 @@ def test_trimmed_in_log_response(caplog: pytest.LogCaptureFixture) -> None:
 )
 def test_trim_only_removes_characters(masked: str, expected: str) -> None:
     assert trim_masked_names(masked) == expected
+
+
+def test_trim_memory_stays_flat_on_long_text() -> None:
+    text = "a" * 200_000 + f"{B}x***@"
+    tracemalloc.start()
+    try:
+        trim_masked_names(text)
+        peak = tracemalloc.get_traced_memory()[1]
+    finally:
+        tracemalloc.stop()
+
+    assert peak < 5_000_000
