@@ -18,10 +18,16 @@ docker compose -f docker/compose/integration.yml --env-file docker/compose/.env 
 
 ```bash
 uv run python src/manage.py migrate
-# Bind to 0.0.0.0 so the Prometheus container can scrape via host.docker.internal:8000
-# (Django's default 127.0.0.1 is not reachable through the Docker host-gateway).
-uv run python src/manage.py runserver 0.0.0.0:8000
+# Docker Desktop (macOS, Windows):
+uv run python src/manage.py runserver 127.0.0.1:8000
+# Linux with Docker Engine, instead of the line above (see the note below):
+# uv run python src/manage.py runserver 172.17.0.1:8000
 ```
+
+> On Linux, the Prometheus container cannot reach the host's `127.0.0.1`. Bind to the
+> Docker bridge address (usually `172.17.0.1`) and use it in place of `127.0.0.1` and
+> `localhost` in the app URLs on port 8000. If your bridge differs, find it with
+> `docker network inspect bridge` and add it to `ALLOWED_HOSTS`.
 
 ## Verify
 
