@@ -11,7 +11,7 @@ resolution-markers = [
 ]
 
 [manifest]
-overrides = [{ name = "wagtail", marker = "python_full_version >= '3.11.5'", specifier = ">=7.4.2" }]
+overrides = [{ name = "wagtail", marker = "python_full_version >= '3.11.5'", specifier = ">=7.4.3" }]
 
 [[package]]
 name = "annotated-types"
@@ -463,7 +463,7 @@ requires-dist = [
     { name = "prometheus-client", specifier = ">=0.26.0" },
     { name = "python-json-logger", specifier = ">=3.0" },
     { name = "sentry-sdk", specifier = ">=2.66.1,<3" },
-    { name = "wagtail", marker = "extra == 'wagtail'", specifier = ">=7.4.2" },
+    { name = "wagtail", marker = "extra == 'wagtail'", specifier = ">=7.4.3" },
 ]
 provides-extras = ["wagtail"]
 
@@ -477,7 +477,7 @@ dev = [
     { name = "pytest-xdist", specifier = ">=3.0.0" },
     { name = "ruff", specifier = ">=0.16.1" },
     { name = "uv", specifier = ">=0.11.15" },
-    { name = "wagtail", specifier = ">=7.4.2" },
+    { name = "wagtail", specifier = ">=7.4.3" },
 ]
 
 [[package]]

@@ -50,7 +50,7 @@ go out of date; run your own dependency audit):
   (CVE-2026-114137, `TokenProxy.delete()` revokes nothing). Versions before
   3.17.2, including the 3.16 minimum Observe Kit accepts, have two more
   moderate ones (CVE-2026-73228 and CVE-2026-73229).
-- **Wagtail:** the `wagtail` extra requires `wagtail>=7.4.2`, which requires
+- **Wagtail:** the `wagtail` extra requires `wagtail>=7.4.3`, which requires
   Django 5.2 or later, so it cannot be installed on Django 4.2. Observe Kit does
   not support Wagtail on Django 4.2.
 

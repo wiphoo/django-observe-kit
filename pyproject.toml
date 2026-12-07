@@ -66,7 +66,7 @@ dependencies = [
 
 [project.optional-dependencies]
 # wagtail 7.4 requires Django>=5.2, so this extra cannot be installed on Django 4.2.
-wagtail = ["wagtail>=7.4.2"]
+wagtail = ["wagtail>=7.4.3"]
 
 [project.urls]
 Homepage = "https://github.com/wiphoo/django-observe-kit"
@@ -81,7 +81,7 @@ Changelog = "https://github.com/wiphoo/django-observe-kit/blob/main/CHANGELOG.md
 # than this package: pillow 13 requires >=3.11 and soupsieve 4 requires >=3.11.5.
 # Without this, the universal lock forks and keeps the vulnerable releases for
 # older interpreters, so wagtail is only locked (and tested) on Python >=3.11.5.
-override-dependencies = ["wagtail>=7.4.2; python_full_version >= '3.11.5'"]
+override-dependencies = ["wagtail>=7.4.3; python_full_version >= '3.11.5'"]
 
 [tool.setuptools.packages.find]
 where = ["src"]
@@ -122,7 +122,7 @@ dev = [
     "coverage>=7.15.3",
     "mypy>=2.3.0",
     "hypothesis>=6.165.3",
-    "wagtail>=7.4.2",
+    "wagtail>=7.4.3",
 ]
 
 [tool.mypy]

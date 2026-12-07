@@ -170,7 +170,7 @@ requires-dist = [
     { name = "prometheus-client", specifier = ">=0.26.0" },
     { name = "python-json-logger", specifier = ">=3.0" },
     { name = "sentry-sdk", specifier = ">=2.66.1,<3" },
-    { name = "wagtail", marker = "extra == 'wagtail'", specifier = ">=7.4.2" },
+    { name = "wagtail", marker = "extra == 'wagtail'", specifier = ">=7.4.3" },
 ]
 provides-extras = ["wagtail"]
 
@@ -184,7 +184,7 @@ dev = [
     { name = "pytest-xdist", specifier = ">=3.0.0" },
     { name = "ruff", specifier = ">=0.16.1" },
     { name = "uv", specifier = ">=0.11.15" },
-    { name = "wagtail", specifier = ">=7.4.2" },
+    { name = "wagtail", specifier = ">=7.4.3" },
 ]
 
 [[package]]
@@ -302,7 +302,7 @@ requires-dist = [
     { name = "django", specifier = ">=5.2" },
     { name = "django-observe-kit", editable = "../../" },
     { name = "opentelemetry-sdk", specifier = "==1.45.2" },
-    { name = "wagtail", specifier = ">=7.3.2,<8.2" },
+    { name = "wagtail", specifier = ">=7.4.3,<8.2" },
 ]
 
 [package.metadata.requires-dev]
