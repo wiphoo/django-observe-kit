@@ -215,6 +215,38 @@ def test_token_mode_uses_constant_time_compare() -> None:
     assert "hmac" in prom_module.__dict__ or hasattr(prom_module, "hmac")
 
 
+@pytest.mark.parametrize(
+    ("configured", "header", "status"),
+    [
+        ("right-token", "Bearer \xe9", 401),
+        ("right-token", "Bearer Ā", 401),
+        # WSGI and ASGI hand header bytes to Django decoded as latin-1.
+        ("t\xf6k", "Bearer " + "t\xf6k".encode().decode("latin-1"), 200),
+        ("t\xf6k", "Bearer tok", 401),
+    ],
+)
+def test_token_mode_compares_bytes(
+    rf: RequestFactory, configured: str, header: str, status: int
+) -> None:
+    with override_settings(OBSERVE_KIT={"METRICS_AUTH": "token", "METRICS_TOKEN": configured}):
+        response = metrics_view.as_view()(rf.get("/metrics", HTTP_AUTHORIZATION=header))
+    assert response.status_code == status
+
+
+@pytest.mark.parametrize(
+    ("env", "mode", "explicit"), [(None, "none", False), ("staff", "staff", True)]
+)
+def test_settings_none_mode_value_counts_as_not_set(
+    monkeypatch: pytest.MonkeyPatch, env: str | None, mode: str, explicit: bool
+) -> None:
+    monkeypatch.delenv("OBSERVE_KIT_METRICS_AUTH", raising=False)
+    if env:
+        monkeypatch.setenv("OBSERVE_KIT_METRICS_AUTH", env)
+    with override_settings(OBSERVE_KIT={"METRICS_AUTH": None}):
+        cfg = get_observe_kit_settings()
+    assert (cfg.metrics_auth, cfg.metrics_auth_explicit) == (mode, explicit)
+
+
 # ---------------------------------------------------------------------------
 # system checks
 # ---------------------------------------------------------------------------

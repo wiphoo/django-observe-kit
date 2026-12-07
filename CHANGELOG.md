@@ -19,6 +19,9 @@ All notable changes to this project will be documented in this file.
 
 - A request passed as a log argument (`LOGGER.error("hit %s", request)`, or in a single mapping argument) is now logged as `<METHOD path>` instead of its repr, so the query string no longer reaches the message, Sentry's `logentry` or breadcrumbs at any PII level; the logged message text changes accordingly. A request already formatted into the message or nested in another argument is not reduced.
 - The Sentry scrubber redacts a URL path more reliably when an email address in it is still encoded after the decode limit (part of #95).
+- The metric `method` label uses a fixed set: `GET`, `HEAD`, `POST`, `PUT`, `PATCH`, `DELETE`, `OPTIONS`, `TRACE`, `CONNECT`, else `_OTHER` (this includes the former `unknown`).
+- `/metrics` token mode answers 401 for a non-matching non-ASCII bearer token instead of raising `TypeError`, and a non-ASCII `METRICS_TOKEN` matches when sent as UTF-8.
+- `OBSERVE_KIT["METRICS_AUTH"] = None` counts as not set: `OBSERVE_KIT_METRICS_AUTH` applies if present, otherwise the mode is `none` and the unauthenticated `/metrics` notice is logged.
 
 ### Changed
 
