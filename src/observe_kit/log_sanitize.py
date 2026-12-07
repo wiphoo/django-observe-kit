@@ -34,7 +34,7 @@ from .conf import BODY_REDACTED, BODY_SECRET_KEYS, PII_SINK_LOGS, cgi_header_nam
 from .pii_rules import PiiLevel, get_pii_config, sanitize_body
 from .sentry.config import _PiiOpts, _scrub_query_string, _scrub_text
 from .sentry.scrub.bare_credentials import redact_bare_credentials
-from .sentry.scrub.emails import _dedupe_masked_key
+from .sentry.scrub.emails import _dedupe_masked_key, trim_masked_names
 from .settings import get_observe_kit_settings
 
 # Standard ``LogRecord`` attributes; every other attribute came from ``extra``
@@ -250,7 +250,7 @@ class _Scrubber:
         """Mask emails and scrub URLs (credential query values, userinfo) in free text."""
         if not any(trigger in value for trigger in _SCRUB_TRIGGERS):
             return redact_bare_credentials(value)
-        return _scrub_text(value, opts or self.text_opts)
+        return trim_masked_names(_scrub_text(value, opts or self.text_opts))
 
     def leaves(self, node: Any) -> Any:
         if isinstance(node, str):

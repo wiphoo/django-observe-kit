@@ -28,6 +28,47 @@ from .decode import decode_or_none as _decode_or_none
 from .decode import decode_until as _decode_until
 
 _UNMASKED_AT_RE = re.compile(r"(?<!\*\*\*)(?<!\[Filtered\])@")
+# A run of name characters (a literal backslash escape counts as one) and an optional
+# partial escape before a mask. Optional, so each run is consumed once: linear.
+_REMAINDER_RE = re.compile(
+    r"((?:[\w.%!$'^`{|}~+\-]+|\\(?:x[0-9A-Fa-f]{2}|u[0-9A-Fa-f]{4}|U[0-9A-Fa-f]{8}))*)"
+    r"(\\[xuU](?=\*\*\*@))?"
+)
+
+
+def _trim_match(match: re.Match[str]) -> str:
+    run = match.group(1)
+    # No partial escape, or a run right after a backslash (a path component): keep.
+    if match.group(2) is None or match.string.endswith("\\", 0, match.start()):
+        return match.group(0)
+    if match.string.endswith("@", 0, match.start()):  # the run is a domain: keep it
+        return run
+    return "" if run.startswith("\\") else run[:1]
+
+
+def trim_masked_names(text: str) -> str:
+    """Tidy the name part of masked addresses in more text encodings.
+
+    An output step: it runs after all masking and only ever removes characters.
+    """
+    if "***@" not in text or "\\" not in text:
+        return text
+    return _REMAINDER_RE.sub(_trim_match, text)
+
+
+def trim_masked_names_in_place(obj: Any) -> None:
+    """:func:`trim_masked_names` on every string value of nested dicts and lists."""
+    stack, seen = [obj], set()
+    while stack:
+        node = stack.pop()
+        if id(node) in seen or not isinstance(node, (dict, list)):
+            continue
+        seen.add(id(node))
+        for key, value in node.items() if isinstance(node, dict) else enumerate(node):
+            if not isinstance(value, str):
+                stack.append(value)
+            elif (trimmed := trim_masked_names(value)) != value:
+                node[key] = trimmed
 
 
 def _mask_emails(value: Any, redact_on_exhaust: bool = True) -> Any:
