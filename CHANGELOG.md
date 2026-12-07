@@ -18,6 +18,7 @@ All notable changes to this project will be documented in this file.
 ### Fixed
 
 - A request passed as a log argument (`LOGGER.error("hit %s", request)`, or in a single mapping argument) is now logged as `<METHOD path>` instead of its repr, so the query string no longer reaches the message, Sentry's `logentry` or breadcrumbs at any PII level; the logged message text changes accordingly. A request already formatted into the message or nested in another argument is not reduced.
+- The Sentry scrubber now masks an email address in a URL path that is still percent-encoded after the decode limit when the path also contains another address. Such a path is now replaced with `[Filtered]` (part of #95).
 
 ### Changed
 
