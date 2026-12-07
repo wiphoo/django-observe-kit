@@ -183,11 +183,22 @@ def _mask_emails_basic(value: str) -> Any:
     reach): mask the email spans in the still-encoded ``value`` directly so the
     rest is preserved — a path's unrelated ``%2F`` / ``%20`` escapes stay intact
     — and only redact wholesale when even that finds no email (a fully
-    recoverable encoded address).
+    recoverable encoded address). The regexes see only one or two encoding layers,
+    so the masked result is also redacted when it is still encoded past the
+    decode cap, or when decoding it exposes an ``@`` the masked form did not show
+    (an address still hidden deeper than the regexes reach). An ``@`` that is
+    already visible (``/@handle``) does not count.
     """
     masked = replace_encoded_email_spans(value, lambda s: _mask_value(unquote(s)))[0]
     masked = replace_email_spans(masked, _mask_value)[0]
-    return masked if masked != value else _REDACTED
+    if masked == value:
+        return _REDACTED
+    decoded = _decode_or_none(masked)
+    if decoded is None or len(_UNMASKED_AT_RE.findall(decoded)) > len(
+        _UNMASKED_AT_RE.findall(masked)
+    ):
+        return _REDACTED
+    return masked
 
 
 def _mask_email_key(key: Any) -> Any:
