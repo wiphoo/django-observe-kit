@@ -10,6 +10,7 @@ import json
 import subprocess
 import sys
 from typing import Any
+from unittest.mock import MagicMock, patch
 
 import pytest
 
@@ -19,6 +20,7 @@ pytestmark = pytest.mark.skipif(
 
 SCRIPT = """
 import json
+from datetime import timedelta
 
 import django
 from django.conf import settings
@@ -55,6 +57,7 @@ from django.contrib.auth.models import User
 from django.core.management import call_command
 from django.test import Client
 from django.urls import include, path
+from django.utils import timezone
 from prometheus_client import REGISTRY
 from wagtail.admin import urls
 from wagtail.models import Page
@@ -74,34 +77,79 @@ def make(parent, slug, live):
     return parent.add_child(instance=Page(title=slug, slug=slug, live=live))
 
 
-def count(action):
-    name = f"wagtail_pages_{METRICS[action]}_total"
-    return REGISTRY.get_sample_value(name, {"tenant": "unknown"}) or 0
+def counts():
+    return {
+        action: REGISTRY.get_sample_value(f"wagtail_pages_{past}_total", {"tenant": "unknown"}) or 0
+        for action, past in METRICS.items()
+    }
 
 
-def run(action, url, data, pages):
+def run(url, data, pages):
     AuditLog.objects.all()._raw_delete("default")
-    before = count(action)
+    before = counts()
     status = client.post(url, data).status_code
     rows = sorted(AuditLog.objects.values_list("action", "object_id"))
-    return {"status": status, "rows": rows, "metric": count(action) - before, "pages": pages}
+    metrics = {action: value - before[action] for action, value in counts().items()}
+    return {"status": status, "rows": rows, "metrics": metrics, "pages": pages}
+
+
+def tree(key, live):
+    top = make(root, f"{key}-top", live)
+    return {"top": top, "child": make(top, f"{key}-child", live)}
+
+
+def ids(pages):
+    return {name: page.pk for name, page in pages.items()}
+
+
+def bulk(key, action, pages, selected, descendants):
+    query = "".join(f"id={pages[name].pk}&" for name in selected)
+    url = f"/admin/bulk/wagtailcore/page/{action}/?{query}next=/admin/"
+    data = {"include_descendants": "on"} if descendants else {}
+    results[key] = run(url, data, ids(pages))
+
+
+def single(key, action, pages, data):
+    results[key] = run(f"/admin/pages/{pages['top'].pk}/{action}/", data, ids(pages))
+
+
+def add_alias(pages, key):
+    holder = make(root, f"{key}-holder", True)
+    source = Page.objects.get(pk=pages["child"].pk)
+    pages["alias"] = source.create_alias(parent=holder, update_slug=f"{key}-alias")
 
 
 results = {}
 for action in METRICS:
-    live = action != "publish"
     for descendants in (False, True):
         key = f"{action}-{descendants}"
-        top = make(root, f"{key}-top", live)
-        child = make(top, f"{key}-child", live)
-        other = make(root, f"{key}-other", live)
-        data = {"include_descendants": "on"} if descendants else {}
-        url = f"/admin/bulk/wagtailcore/page/{action}/?id={top.pk}&id={other.pk}&next=/admin/"
-        pages = {"top": top.pk, "child": child.pk, "other": other.pk}
-        results[key] = run(action, url, data, pages)
+        live = action != "publish"
+        pages = tree(key, live)
+        pages["other"] = make(root, f"{key}-other", live)
+        bulk(key, action, pages, ["top", "other"], descendants)
 
-single = make(root, "single", True)
-results["single"] = run("delete", f"/admin/pages/{single.pk}/delete/", {}, {"top": single.pk})
+for descendants in (False, True):
+    key = f"scheduled-{descendants}"
+    pages = tree(key, False)
+    child = Page.objects.get(pk=pages["child"].pk)
+    child.go_live_at = timezone.now() + timedelta(days=1)
+    child.save_revision()
+    bulk(key, "publish", pages, ["top"], descendants)
+
+for action in ("unpublish", "delete"):
+    for mode in ("bulk", "single"):
+        key = f"alias-{mode}-{action}"
+        pages = tree(key, True)
+        add_alias(pages, key)
+        if mode == "bulk":
+            bulk(key, action, pages, ["top"], True)
+        else:
+            single(key, action, pages, {"include_descendants": "on"})
+
+pages = tree("single-only", True)
+single("single-unpublish-only", "unpublish", pages, {})
+pages = {"top": make(root, "single-leaf", True)}
+single("single-leaf-delete", "delete", pages, {})
 print(json.dumps(results))
 """
 
@@ -116,24 +164,56 @@ def results() -> dict[str, Any]:
     return parsed
 
 
+ALL = ["top", "child", "other"]
+TREE = ["top", "child"]
+
+
 @pytest.mark.parametrize(
-    ("key", "action", "affected"),
+    ("key", "expected"),
     [
-        ("publish-False", "publish", ["top", "other"]),
-        ("publish-True", "publish", ["top", "child", "other"]),
-        ("unpublish-False", "unpublish", ["top", "other"]),
-        ("unpublish-True", "unpublish", ["top", "child", "other"]),
+        ("publish-False", {"publish": ["top", "other"]}),
+        ("publish-True", {"publish": ALL}),
+        ("unpublish-False", {"unpublish": ["top", "other"]}),
+        ("unpublish-True", {"unpublish": ALL}),
         # Deleting a page always deletes its descendants.
-        ("delete-False", "delete", ["top", "child", "other"]),
-        ("delete-True", "delete", ["top", "child", "other"]),
-        ("single", "delete", ["top"]),
+        ("delete-False", {"delete": ALL}),
+        ("delete-True", {"delete": ALL}),
+        ("scheduled-False", {"publish": ["top"]}),
+        ("scheduled-True", {"publish": TREE}),
+        # An alias elsewhere is unpublished along with its source page.
+        ("alias-bulk-unpublish", {"unpublish": [*TREE, "alias"]}),
+        ("alias-single-unpublish", {"unpublish": [*TREE, "alias"]}),
+        ("alias-bulk-delete", {"delete": TREE, "unpublish": ["alias"]}),
+        ("alias-single-delete", {"delete": TREE, "unpublish": ["alias"]}),
+        ("single-unpublish-only", {"unpublish": ["top"]}),
+        ("single-leaf-delete", {"delete": ["top"]}),
     ],
 )
 def test_one_audit_row_and_count_per_affected_page(
-    results: dict[str, Any], key: str, action: str, affected: list[str]
+    results: dict[str, Any], key: str, expected: dict[str, list[str]]
 ) -> None:
     result = results[key]
-    expected = sorted([action, str(result["pages"][name])] for name in affected)
+    rows = [[action, str(result["pages"][n])] for action, names in expected.items() for n in names]
     assert result["status"] == 302
-    assert result["rows"] == expected
-    assert result["metric"] == len(affected)
+    assert result["rows"] == sorted(rows)
+    for action, count in result["metrics"].items():
+        assert count == len(expected.get(action, []))
+
+
+def test_no_count_when_the_audit_write_fails() -> None:
+    from observe_kit.wagtail_integration import wagtail_hooks
+
+    with patch.object(wagtail_hooks, "audit", side_effect=RuntimeError):
+        with patch.object(wagtail_hooks, "WAGTAIL_PUBLISHED") as counter:
+            with pytest.raises(RuntimeError):
+                wagtail_hooks.audit_publish_page(MagicMock(), MagicMock())
+    counter.labels.assert_not_called()
+
+
+@pytest.mark.parametrize("action", ["publish", "unpublish"])
+def test_subtree_is_not_read_without_descendants(action: str) -> None:
+    from observe_kit.wagtail_integration import wagtail_hooks
+
+    model = MagicMock()
+    wagtail_hooks._candidates(action, [MagicMock(pk=1)], model, descendants=False)
+    model.objects.descendant_of.assert_not_called()
