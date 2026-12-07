@@ -339,7 +339,7 @@ For a `QueryDict` such as `extra=request.POST`, one value is stored per key (the
 
 Ordinary ORM calls refuse to change or delete audit rows (see below), so do not count on cleaning up such a secret later. Remove secrets before calling `audit()`, or add the exact name of a payload field to `EXTRA_DROP_HEADERS`.
 
-**Immutability is a guard against ordinary ORM calls, not a guarantee.** `save()` and `delete()` on a loaded row, and `update()`, `bulk_update()` and `delete()` through `AuditLog.objects`, raise `AuditLogImmutableError`, and the admin does not allow changes or deletes. Rows can still be changed or removed, for example by `update()` and `delete()` on `AuditLog._base_manager`, by `bulk_create(..., update_conflicts=True)`, by deleting the actor's user (`on_delete=SET_NULL` clears `actor`), and by direct SQL. If you need more, also restrict `UPDATE` and `DELETE` on the table in the database (note that `SET_NULL` is itself an `UPDATE`).
+**Immutability is a guard against ordinary ORM calls, not a guarantee.** `save()` and `delete()` on a loaded row, and `update()`, `bulk_update()` and `delete()` through `AuditLog.objects`, raise `AuditLogImmutableError`, and the admin does not allow adds, changes or deletes. Rows can still be changed or removed, for example by `update()` and `delete()` on `AuditLog._base_manager`, by `bulk_create(..., update_conflicts=True)`, by deleting the actor's user (`on_delete=SET_NULL` clears `actor`), and by direct SQL. If you need more, also restrict `UPDATE` and `DELETE` on the table in the database (note that `SET_NULL` is itself an `UPDATE`).
 
 ### Wagtail extra on older Python
 
