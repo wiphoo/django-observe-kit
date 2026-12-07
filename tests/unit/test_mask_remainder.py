@@ -76,6 +76,21 @@ def test_trim_only_removes_characters(masked: str, expected: str) -> None:
     assert trim_masked_names(masked) == expected
 
 
+@pytest.mark.parametrize(
+    "path",
+    [
+        f"C:{B}Users{B}user@example.com{B}report.txt",
+        f"C:{B}Users{B}xavier@example.com",
+        f"C:{B * 2}Users{B * 2}user@example.com",
+    ],
+)
+def test_backslash_paths_keep_their_folders(path: str) -> None:
+    expected = path.replace("user@", "u***@").replace("xavier@", "x***@")
+
+    assert scrub_span_text(path) == expected
+    assert scrub_event({"message": path})["message"] == expected
+
+
 def test_trim_memory_stays_flat_on_long_text() -> None:
     text = "a" * 200_000 + f"{B}x***@"
     tracemalloc.start()

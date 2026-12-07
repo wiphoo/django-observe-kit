@@ -38,7 +38,8 @@ _REMAINDER_RE = re.compile(
 
 def _trim_match(match: re.Match[str]) -> str:
     run = match.group(1)
-    if match.group(2) is None:
+    # No partial escape, or a run right after a backslash (a path component): keep.
+    if match.group(2) is None or match.string.endswith("\\", 0, match.start()):
         return match.group(0)
     if match.string.endswith("@", 0, match.start()):  # the run is a domain: keep it
         return run
