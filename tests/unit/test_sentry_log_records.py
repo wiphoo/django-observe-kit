@@ -532,3 +532,30 @@ def test_request_extra_is_method_and_path_only_in_sentry(sentry: Sentry, level: 
         assert "?" not in text
         assert "plain" not in text
         assert QUERY not in text
+
+
+@pytest.mark.parametrize("level", [PiiLevel.NONE, PiiLevel.BASIC, PiiLevel.SENSITIVE])
+@pytest.mark.parametrize("mapping", [False, True], ids=["tuple", "mapping"])
+def test_request_log_argument_is_method_and_path_only_in_sentry(
+    sentry: Sentry, level: PiiLevel, mapping: bool
+) -> None:
+    from rest_framework.request import Request
+
+    sentry.init(level)
+    request = Request(RequestFactory().get("/cb", {"token": QUERY, "q": "plain"}))
+
+    if mapping:
+        LOGGER.error("hit %(r)s now", {"r": request})
+    else:
+        LOGGER.error("hit %s now %s", request, "x")
+    event = sentry.send()
+    crumbs = [c for c in event["breadcrumbs"]["values"] if c.get("category") == NAME]
+    first = sentry.transport.events[0]
+
+    assert first["logentry"]["formatted"].startswith("hit <GET /cb> now")
+    assert crumbs[0]["message"].startswith("hit <GET /cb> now")
+    assert "WSGIRequest" not in sentry.payload
+    for text in (json.dumps(first["logentry"]), json.dumps(crumbs)):
+        assert "?" not in text
+        assert "plain" not in text
+        assert QUERY not in text

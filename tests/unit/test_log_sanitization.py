@@ -596,3 +596,92 @@ def test_reduce_request_extra_leaves_exc_info_and_original_record_alone() -> Non
     clean = reduce_request_extra(record)
     assert clean.exc_info == exc_info
     assert record.__dict__["request"] is request
+
+
+def _assert_no_query(text: str) -> None:
+    assert "<GET /p/>" in text
+    for leak in ("?", "q=1", "token", "SENTINEL"):
+        assert leak not in text
+
+
+@pytest.mark.parametrize("level", ["BASIC", "SENSITIVE", "NONE"])
+@pytest.mark.parametrize("mapping", [False, True], ids=["tuple", "mapping"])
+@pytest.mark.parametrize("drf", [False, True], ids=["django", "drf"])
+def test_request_log_argument_is_method_and_path_only(
+    outputs: Outputs, log: logging.Logger, level: str, mapping: bool, drf: bool
+) -> None:
+    from django.test import RequestFactory
+    from rest_framework.request import Request
+
+    wsgi = RequestFactory().get("/p/", {"q": "1", "token": "SENTINEL"})
+    request = Request(wsgi) if drf else wsgi
+    set_pii_config(PiiConfig(levels={"logs": level}))
+    if mapping:
+        log.error("hit %(r)s now", {"r": request, "n": 7})
+    else:
+        log.error("hit %s then %s %d", request, "ok", 3)
+    line = outputs.lines(1)[0]
+    _assert_no_query(line["message"])
+    assert ("now" in line["message"]) if mapping else ("then ok 3" in line["message"])
+    for text in outputs.texts().values():
+        _assert_no_query(text)
+
+
+def test_request_log_argument_leaves_others_untouched() -> None:
+    from django.test import RequestFactory
+
+    from observe_kit.log_sanitize import reduce_request_extra
+
+    class Lookalike:
+        method, path = "GET", "/x?a=b"
+
+        def __str__(self) -> str:
+            return "lookalike"
+
+    request = RequestFactory().get("/p/?q=1")
+    args = (request, "s", 4, Lookalike())
+    shared = logging.LogRecord("n", 20, "p", 1, "%s %s %s %s", args, None)
+    clean = reduce_request_extra(shared)
+    assert clean is not shared
+    assert clean.args[:3] == ("<GET /p/>", "s", 4)
+    assert clean.args[3] is args[3]
+    assert shared.args is args and args[0] is request  # the caller's objects are not touched
+    assert request.GET["q"] == "1"
+    plain = logging.LogRecord("n", 20, "p", 1, "%s %s", ("a", 1), None)
+    assert reduce_request_extra(plain) is plain
+    for empty in (None, (), {}):
+        bare = _bare_record()
+        bare.args = empty
+        assert reduce_request_extra(bare) is bare
+
+
+def test_request_log_argument_other_handlers_still_see_the_original() -> None:
+    from django.test import RequestFactory
+
+    from observe_kit.log_sanitize import reduce_request_extra
+
+    request = RequestFactory().get("/p/?q=1")
+    mapping = {"r": request}
+    record = logging.LogRecord("n", 20, "p", 1, "%(r)s", (mapping,), None)
+    clean = reduce_request_extra(record)
+    assert clean.getMessage() == "<GET /p/>"
+    assert record.args is mapping and mapping["r"] is request
+    assert "q=1" in record.getMessage()
+
+
+def test_request_log_argument_reducer_failure_leaves_the_record(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    from django.test import RequestFactory
+
+    from observe_kit import log_sanitize
+
+    request = RequestFactory().get("/p/?q=1")
+    record = logging.LogRecord("n", 20, "p", 1, "%s", (request,), None)
+
+    def boom(*_: Any, **__: Any) -> Any:
+        raise RuntimeError("boom")
+
+    monkeypatch.setattr(log_sanitize, "_request_label", boom)
+    assert log_sanitize.reduce_request_extra(record) is record
+    assert record.args == (request,)

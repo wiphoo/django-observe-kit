@@ -15,6 +15,10 @@ All notable changes to this project will be documented in this file.
 - System check `observe_kit.W003` for misordered or missing observe_kit middleware (#324).
 - Settings `TENANT_FROM_HOST` (default `True`, so no behaviour change; `False` skips the Host-subdomain tenant) and `TENANT_RESOLVER` (dotted path to a `(request) -> Optional[str]` callable, used after `request.tenant` and the trusted header, before the Host step). An unimportable resolver is `observe_kit.E008` (#322).
 
+### Fixed
+
+- A request passed as a log argument (`LOGGER.error("hit %s", request)`, or in a single mapping argument) is now logged as `<METHOD path>` instead of its repr, so the query string no longer reaches the message, Sentry's `logentry` or breadcrumbs at any PII level; the logged message text changes accordingly. A request already formatted into the message or nested in another argument is not reduced.
+
 ### Changed
 
 - `RequestContextFilter` adds request fields only to lines logged inside a request, and `request_complete` has no nested `extra` object (#321).
