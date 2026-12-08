@@ -263,7 +263,7 @@ The same request can land in `logs` and `sentry` at the same time with different
 
 ## Known limitations
 
-Scrubbing works on field names and recognisable patterns. Treat it as a safety net, not a guarantee, and keep secrets out of what you send. The following are **not** protected, checked with default settings in 0.1.0 and updated for 0.4.0.
+Scrubbing works on field names and recognisable patterns. Treat it as a safety net, not a guarantee, and keep secrets out of what you send. The following are **not** protected, checked with default settings in 0.1.0 and updated for 0.4.1.
 
 ### Tracing
 

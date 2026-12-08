@@ -257,6 +257,7 @@ class _PiiOpts:
             extra_hash=self.extra_hash,
             hash_salt=self.hash_salt,
             databag=databag,
+            is_slot=_is_slot,
         )
 
 
