@@ -5,6 +5,7 @@ from typing import Any, Dict
 
 from ..conf import BODY_LOG_WARNING
 from ..context import get_request_context
+from ..log_sanitize import safe_extra
 
 # Fields that should never be logged (may contain PII)
 FORBIDDEN_LOG_FIELDS = {
@@ -50,7 +51,8 @@ def get_log_extra(event: str, **fields: Any) -> Dict[str, Any]:
     Request context fields are not included; ``RequestContextFilter`` adds them once.
 
     Automatically removes any fields that might contain request/response bodies
-    to prevent PII exposure. Bodies are never logged.
+    to prevent PII exposure. Bodies are never logged. A name ``LogRecord``
+    already uses gets a ``field_`` prefix, so the result is usable as ``extra``.
 
     Args:
         event: Event name
@@ -69,7 +71,7 @@ def get_log_extra(event: str, **fields: Any) -> Dict[str, Any]:
             continue
         payload[key] = value
 
-    return payload
+    return safe_extra(payload)
 
 
 def sanitize_log_data(data: Dict[str, Any]) -> Dict[str, Any]:

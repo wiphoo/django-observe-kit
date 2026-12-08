@@ -47,6 +47,7 @@ LOG_RECORD_CORE_FIELDS = frozenset(
         "asctime", "taskName",
     }
 )  # fmt: skip
+_RENAMED_PREFIX = "field_"
 _PLACEHOLDER = f"{BODY_REDACTED} observe_kit: log record could not be sanitized"
 # The metadata a placeholder record keeps: nothing that carries application data.
 _PLACEHOLDER_FIELDS = LOG_RECORD_CORE_FIELDS - {
@@ -65,6 +66,22 @@ _SCALARS = (
 )  # fmt: skip
 _state = threading.local()
 _SURROGATE_RE = re.compile("[\ud800-\udfff]")
+
+
+def safe_extra(fields: Mapping[str, Any]) -> Dict[str, Any]:
+    """``fields`` as a ``logging`` ``extra``: a ``LogRecord`` name gets a ``field_`` prefix.
+
+    ``logging`` raises ``KeyError`` for those names. The prefix repeats until the new
+    name is not one the caller passed. :func:`_key_alias` rules the result by the old name.
+    """
+    result: Dict[str, Any] = {}
+    for name, value in fields.items():
+        if name in LOG_RECORD_CORE_FIELDS:
+            name = _RENAMED_PREFIX + name
+            while name in fields:
+                name = _RENAMED_PREFIX + name
+        result[name] = value
+    return result
 
 
 def replace_surrogates(node: Any) -> Any:
@@ -227,7 +244,13 @@ def _plain(value: Any, walk: _Walk) -> Any:
 
 
 def _key_alias(key: str) -> Optional[str]:
-    """The header name a ``request.META`` key (or cookie container) is ruled as."""
+    """The second name a key is ruled as: a header for a ``request.META`` key or cookie
+    container, the old name for a key :func:`safe_extra` renamed."""
+    base = key
+    while base.startswith(_RENAMED_PREFIX):
+        base = base[len(_RENAMED_PREFIX) :]
+        if base in LOG_RECORD_CORE_FIELDS:
+            return base
     if key.endswith("_COOKIE") or key.lower() == "cookies":
         return "cookie"
     return cgi_header_name(key)

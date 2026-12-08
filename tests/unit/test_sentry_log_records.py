@@ -18,6 +18,7 @@ from sentry_sdk.integrations.django import DjangoIntegration
 from sentry_sdk.integrations.logging import LoggingIntegration
 
 from observe_kit import log_sanitize
+from observe_kit.logging import get_log_extra, log_request_complete
 from observe_kit.pii_rules import PiiConfig, PiiLevel, _hash_value, get_pii_config, set_pii_config
 from observe_kit.sentry import config
 
@@ -559,3 +560,18 @@ def test_request_log_argument_is_method_and_path_only_in_sentry(
         assert "?" not in text
         assert "plain" not in text
         assert QUERY not in text
+
+
+def test_renamed_reserved_fields_are_masked(sentry: Sentry) -> None:
+    with override_settings(OBSERVE_KIT={"EXTRA_MASK_FIELDS": ["name"]}):
+        sentry.init()
+        log_request_complete(LOGGER, name=SPLIT, msg=EMAIL)
+        LOGGER.error("boom", extra=get_log_extra("e", name=SPLIT, msg=EMAIL))
+        event = sentry.send()
+
+    assert SPLIT not in sentry.payload
+    assert EMAIL not in sentry.payload
+    first = sentry.transport.events[0]["extra"]
+    assert (first["field_name"], first["field_msg"]) == ("zz***", "s***@example.com")
+    (crumb,) = [c for c in event["breadcrumbs"]["values"] if c["message"] == "request_complete"]
+    assert crumb["data"]["field_name"] == "zz***"
