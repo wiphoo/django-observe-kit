@@ -4,14 +4,25 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+## [0.4.0] - 2026-12-08
+
 ### Upgrade notes
 
 - **Breaking: Django 4.2 is no longer supported.** The minimum is now Django 5.2 (`Django>=5.2`). Upgrade Django before upgrading Observe Kit.
 - **Minimum Django REST framework is now 3.18.2 (`djangorestframework>=3.18.2`, was `>=3.16`).** Raise any pin or constraint that holds it below that before upgrading.
 - **The `wagtail` extra now requires `wagtail>=7.4.3` (was `>=7.4.2`).** Raise any pin or constraint that holds Wagtail below that before upgrading.
-
 - **Middleware-order problems are now the system check `observe_kit.W003`, not startup log lines (#324).** `manage.py check --fail-level WARNING` in CI now fails for an app whose observe_kit `MIDDLEWARE` is misordered or missing a required entry. Set `SILENCED_SYSTEM_CHECKS = ["observe_kit.W003"]` to silence it, or `VALIDATE_MIDDLEWARE_ORDER=False` to skip the validation. The `observe_kit.apps` startup warnings are gone, so log-based alerts on them stop firing.
-- **Breaking: the log line shape changed (#321).** Request context fields (`method`, `path`, `route`, `status`, `tenant_id`, `user_id`, `trace_id`, `span_id`, `duration_ms`, `db_queries`, `db_time_ms`) are now emitted once, at the top level of the line. `request_complete` no longer repeats them under a nested `extra` object, so queries on `extra.status` or `extra.trace_id` stop matching: use the top-level field. Key presence now varies per line: lines logged outside a request no longer carry the null fields or `db_queries=0` and `db_time_ms=0.0` (only `trace_id` and `span_id`, when a trace is active), while every line logged during a request still carries all eleven. `get_log_extra(event, **fields)` now returns only `event` and your fields, and `log_request_complete` logs its fields at the top level. A field you pass in `extra` is no longer overwritten by the request context. See [Log line shape](docs/middleware.md#log-line-shape).
+- **Breaking: the log line shape changed (#321).** Request context fields (`method`, `path`, `route`, `status`, `tenant_id`, `user_id`, `trace_id`, `span_id`, `duration_ms`, `db_queries`, `db_time_ms`) are now emitted once, at the top level of the line. `request_complete` no longer repeats them under a nested `extra` object, so queries on `extra.status` or `extra.trace_id` stop matching: use the top-level field. Key presence now varies per line: lines logged outside a request no longer carry the null fields or `db_queries=0` and `db_time_ms=0.0` (only `trace_id` and `span_id`, when a trace is active), while every line logged during a request still carries all eleven. `get_log_extra(event, **fields)` now returns only `event` and your fields, and `log_request_complete` logs its fields at the top level. A field you pass in `extra` is no longer overwritten by the request context. See [Log line shape](https://github.com/wiphoo/django-observe-kit/blob/main/docs/middleware.md#log-line-shape).
+- **Field names that `LogRecord` reserves get a `field_` prefix.** `get_log_extra` and `log_request_complete` write `message`, `msg`, `name`, `args` and the other `LogRecord` attribute names as `field_message`, `field_name` and so on, so queries and code that read those keys need the new name. PII field rules for the original name still apply. This also means an existing log field already spelled that way, such as `field_name`, now follows the rules for `name` too. A plain `logger.info(..., extra=...)` call with a reserved name still raises `KeyError`.
+- **Sentry `request.headers` and `request.env` values inside containers are now scrubbed.** Header and env field rules now apply to the items of list, tuple, set and dict values, and env rules also apply to non-string values, so what Sentry receives can change. Tuples and sets are sent as lists; nesting past the depth limit, and items that cannot be turned into JSON (such as a custom object or `NaN`), become `[Filtered]`.
+- **`OBSERVE_KIT["METRICS_AUTH"] = None` now counts as not set.** `OBSERVE_KIT_METRICS_AUTH` now applies if it is present, so the `/metrics` access mode can change. Otherwise the mode is still `none`, and the unauthenticated `/metrics` notice is now logged.
+- **The metric `method` label is now a fixed set.** `GET`, `HEAD`, `POST`, `PUT`, `PATCH`, `DELETE`, `OPTIONS`, `TRACE` and `CONNECT` are kept; every other value, including the former `unknown`, is `_OTHER`. Update dashboards and alerts that match on other values.
+- **A request passed as a log argument is now logged as `<METHOD path>`,** so message text, and anything that matches on it, changes.
+- **A host name with a trailing dot now resolves like the same name without it.** For example, `example.com.` no longer gives the tenant `example`.
+- **Wagtail audit rows, metrics and log events now cover more pages** (bulk actions, descendants and aliases), so counts can be higher than before.
+- **The audit log admin no longer offers adding rows.**
+- **Masking output can differ** in logs, spans and Sentry events, where more email encodings and URL paths are now handled.
+- **Additions:** the settings `TENANT_FROM_HOST` and `TENANT_RESOLVER` (defaults keep the current behaviour) and `observe_kit.checks.validate_middleware_order` (#322, #324).
 
 ### Added
 
