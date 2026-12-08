@@ -10,8 +10,9 @@ import copy
 import hashlib
 import json
 import os
+from collections import Counter
 from pathlib import Path
-from typing import Any, Dict, FrozenSet, List, Optional
+from typing import Any, Dict, FrozenSet, Iterator, List, Optional, Set, Tuple
 
 import pytest
 from hypothesis import HealthCheck, given, settings
@@ -312,3 +313,448 @@ def test_hash_ip_fields_after_fold_unchanged(level: PiiLevel, masked: bool, pair
     env = "19***" if masked else h
     hdr: Any = [["X-Real-IP", h]] if pairs else {"X-Real-IP": h}
     assert got == (env, hdr, h)
+
+
+# --- visit ledger ---------------------------------------------------------------
+_PASSES = (
+    "_redact_app_secrets",
+    "_hold_fusable",
+    "_normalize_bytes_leaves",
+    "_scrub_request",
+    "_scrub_metadata",
+    "_scrub_trace_metadata",
+    "_scrub_sections",
+    "_walk_with_saved_fields",
+    "_release_held",
+    "_hash_ip_fields",
+    "trim_masked_names_in_place",
+)
+_ITERS: Counter[str] = Counter()
+_SEEN: Set[Tuple[str, str]] = set()
+_NOW = [""]
+
+
+def _mark(tag: str) -> None:
+    if _NOW[0]:
+        _ITERS[tag] += 1
+        _SEEN.add((tag, _NOW[0]))
+
+
+class _CountingDict(Dict[Any, Any]):
+    tag = ""
+
+    def __iter__(self) -> Any:
+        _mark(self.tag)
+        return dict.__iter__(self)
+
+    def items(self) -> Any:
+        _mark(self.tag)
+        return dict.items(self)
+
+    def keys(self) -> Any:
+        _mark(self.tag)
+        return dict.keys(self)
+
+    def values(self) -> Any:
+        _mark(self.tag)
+        return dict.values(self)
+
+
+class _CountingList(List[Any]):
+    tag = ""
+
+    def __iter__(self) -> Any:
+        _mark(self.tag)
+        return list.__iter__(self)
+
+
+def _count(node: Any, path: str) -> Any:
+    """Make ``node`` and every dict/list below it counting, without counting that."""
+    if isinstance(node, dict):
+        if not isinstance(node, _CountingDict):
+            node = _CountingDict(node)
+            node.tag = path or "<event>"
+        for key, value in list(dict.items(node)):
+            if isinstance(value, (dict, list)):
+                child = f"{path}.{key}" if path else str(key)
+                dict.__setitem__(node, key, _count(value, child))
+    else:
+        if not isinstance(node, _CountingList):
+            node = _CountingList(node)
+            node.tag = path
+        for i, value in enumerate(list.__iter__(node)):
+            if isinstance(value, (dict, list)):
+                list.__setitem__(node, i, _count(value, f"{path}[]"))
+    return node
+
+
+def _visits(
+    monkeypatch: pytest.MonkeyPatch, event: Dict[str, Any], level: PiiLevel
+) -> Dict[str, Tuple[int, int]]:
+    """``{container path: (passes that iterate it, iterations)}`` for one ``scrub_event``.
+
+    Copies made by a pass are re-instrumented after it, so later passes still count.
+    """
+    plain = scrub(copy.deepcopy(event), level)
+    root = _count(copy.deepcopy(event), "")
+    _ITERS.clear()
+    _SEEN.clear()
+    for name in _PASSES:
+        real = getattr(config, name, None)
+        if real is None:
+            continue
+
+        def spy(*args: Any, _real: Any = real, _name: str = name) -> Any:
+            if _NOW[0]:  # a recursive call inside a pass
+                return _real(*args)
+            _NOW[0] = _name
+            try:
+                return _real(*args)
+            finally:
+                _NOW[0] = ""
+                _count(root, "")
+
+        monkeypatch.setattr(config, name, spy)
+    assert config.scrub_event(root, None, level, "salt") == plain
+    passes = Counter(tag for tag, _ in _SEEN)
+    return {tag: (passes[tag], _ITERS[tag]) for tag in sorted(passes)}
+
+
+def _ledger_event() -> Dict[str, Any]:
+    def d() -> Dict[str, Any]:
+        return {"a": "x"}
+
+    return {
+        "message": "m",
+        "logentry": {"message": "%s", "params": ["p"]},
+        "tags": {"t": "x"},
+        "extra": d(),
+        "contexts": {"c": d()},
+        "user": {"id": "1"},
+        "request": {
+            "headers": {"X-A": "1"},
+            "env": {"REMOTE_ADDR": "192.0.2.1"},
+            "data": d(),
+            "query_string": [["q", "1"]],
+        },
+        "breadcrumbs": {"values": [{"message": "m", "data": d()}]},
+        "exception": {"values": [{"value": "v", "stacktrace": {"frames": [{"vars": d()}]}}]},
+        "spans": [{"description": "d", "tags": {"t": "x"}, "data": d()}],
+    }
+
+
+@pytest.mark.parametrize("level", [BASIC, SENSITIVE], ids=["basic", "sensitive"])
+def test_container_visit_ledger(monkeypatch: pytest.MonkeyPatch, level: PiiLevel) -> None:
+    got = _visits(monkeypatch, _ledger_event(), level)
+    _cell(f"ledger:{level.name}", got)
+
+
+# --- final output step ---------------------------------------------------------------
+_ESC = "/u/john.jos" + chr(92) + "xe9@example.com"
+
+
+def _surfaces() -> Dict[str, Any]:
+    t = _ESC
+    return {
+        "message": t,
+        "server_name": t,
+        "transaction": t,
+        "logentry": {"message": t, "params": [t]},
+        "tags": {"t": t},
+        "extra": {"e": t},
+        "contexts": {"c": {"e": t}},
+        "user": {"n": t},
+        "request": {
+            "url": "https://h" + t,
+            "headers": {"X-A": t},
+            "env": {"X": t},
+            "data": json.dumps({"e": t}),
+            "query_string": {"q": t},
+        },
+        "breadcrumbs": {"values": [{"message": t, "data": {"e": t}}]},
+        "exception": {"values": [{"value": t, "stacktrace": {"frames": [{"vars": {"e": t}}]}}]},
+        "spans": [{"description": t, "tags": {"t": t}, "data": {"e": t}}],
+    }
+
+
+def _strings(node: Any, path: str = "") -> Iterator[Tuple[str, str]]:
+    if isinstance(node, dict):
+        for key, value in node.items():
+            yield from _strings(value, f"{path}.{key}")
+    elif isinstance(node, list):
+        for i, value in enumerate(node):
+            yield from _strings(value, f"{path}[{i}]")
+    elif isinstance(node, str):
+        yield path, node
+
+
+@pytest.mark.parametrize("level", [BASIC, SENSITIVE], ids=["basic", "sensitive"])
+def test_output_step_covers_every_surface_and_only_removes(
+    monkeypatch: pytest.MonkeyPatch, level: PiiLevel
+) -> None:
+    out = scrub(_surfaces(), level)
+    _cell(f"output-step:{level.name}", out)
+    monkeypatch.setattr(config, "trim_masked_names_in_place", lambda obj: None)
+    before = dict(_strings(scrub(_surfaces(), level)))
+    after = dict(_strings(out))
+    assert after.keys() == before.keys()
+    for path, text in after.items():
+        rest = iter(before[path])
+        assert all(char in rest for char in text), path  # a subsequence: removal only
+    assert sum(after[p] != before[p] for p in after) >= 15
+
+
+def test_output_step_runs_last(monkeypatch: pytest.MonkeyPatch) -> None:
+    order: List[str] = []
+    for name in ("_release_held", "_hash_ip_fields", "trim_masked_names_in_place"):
+        real = getattr(config, name)
+
+        def spy(*args: Any, _real: Any = real, _name: str = name) -> Any:
+            order.append(_name)
+            return _real(*args)
+
+        monkeypatch.setattr(config, name, spy)
+    scrub(_ledger_event(), SENSITIVE)
+    assert order == ["_release_held", "_hash_ip_fields", "trim_masked_names_in_place"]
+
+
+# --- bytes keys on containers (S1) ---------------------------------------------------
+@pytest.mark.parametrize("variant", sorted(_VARIANTS))
+def test_bytes_keys_on_containers_golden(variant: str) -> None:
+    level, hsh, mask = _VARIANTS[variant]
+    body = {"phone": "0812345678"}
+    event: Dict[Any, Any] = {
+        b"request": {b"headers": {b"X-Note": "alice@example.com"}, b"data": dict(body)},
+        b"tags": dict(body),
+        b"breadcrumbs": {b"values": [{b"data": dict(body), b"message": "alice@example.com"}]},
+        b"spans": [{b"data": dict(body), b"description": "alice@example.com"}],
+        b"exception": {b"values": [{b"stacktrace": {b"frames": [{b"vars": dict(body)}]}}]},
+    }
+    _cell(f"bytes-containers:{variant}", scrub(event, level, hsh, mask))
+
+
+# --- shapes only the whole-event walk reaches (S4) -----------------------------------
+@pytest.mark.parametrize("variant", sorted(_VARIANTS))
+def test_unowned_keys_and_shapes_golden(variant: str) -> None:
+    level, hsh, mask = _VARIANTS[variant]
+    m = "alice@example.com"
+    shapes: List[Dict[str, Any]] = [
+        {
+            m: 1,
+            "foo": {"n": [m]},
+            "request": {m: "v", "other": [m], "inferred": {"n": m}},
+            "spans": [m, {m: 1, "other": {"n": m}}],
+            "breadcrumbs": {"values": [m, {m: 1}], "other": m},
+            "threads": {"values": [m, {m: 1, "stacktrace": m}]},
+            "exception": m,
+            "logentry": m,
+            "tags": m,
+            "extra": m,
+            "contexts": [m],
+            "user": [m],
+        },
+        {"request": m, "spans": m, "breadcrumbs": m, "threads": m},
+    ]
+    _cell(f"unowned:{variant}", [scrub(e, level, hsh, mask) for e in shapes])
+
+
+# --- hash once on every section (S4) -------------------------------------------------
+_HASH_SURFACES: Dict[str, Tuple[Dict[str, Any], Tuple[Any, ...]]] = {
+    "tags": ({"tags": {"tenant_note": "acme"}}, ("tags",)),
+    "params": ({"logentry": {"params": {"tenant_note": "acme"}}}, ("logentry", "params")),
+    "env": ({"request": {"env": {"tenant_note": "acme"}}}, ("request", "env")),
+    "root": ({"tenant_note": "acme"}, ()),
+    "crumb-unclean": (
+        {"breadcrumbs": {"values": [{b"x": 1, "data": {"tenant_note": "acme"}}]}},
+        ("breadcrumbs", "values", 0, "data"),
+    ),
+    "span-unclean": ({"spans": [{b"x": 1, "data": {"tenant_note": "acme"}}]}, ("spans", 0, "data")),
+}
+
+
+@pytest.mark.parametrize("surface", sorted(_HASH_SURFACES))
+def test_custom_hash_key_once_on_every_section(surface: str) -> None:
+    event, path = _HASH_SURFACES[surface]
+    out: Any = scrub(copy.deepcopy(event), SENSITIVE, extra_hash=_ONCE)
+    for step in path:
+        out = out[step]
+    assert out["tenant_note"] == _hash("acme")
+
+
+# --- bytes decoded once (S1) ---------------------------------------------------------
+_E = b"alice@example.com"
+_BYTES_SURFACES: Dict[str, Dict[str, Any]] = {
+    "headers-value": {"request": {"headers": {"X-Note": _E}}},
+    "headers-key": {"request": {"headers": {b"X-Note": "alice@example.com"}}},
+    "env": {"request": {"env": {"X": _E}}},
+    "data": {"request": {"data": {"a": _E}}},
+    "tags": {"tags": {"t": _E}},
+    "extra": {"extra": {"e": _E}},
+    "contexts": {"contexts": {"c": {"e": _E}}},
+    "params": {"logentry": {"params": [_E]}},
+    "message": {"message": _E},
+    "crumb-message": {"breadcrumbs": {"values": [{"message": _E}]}},
+    "span-description": {"spans": [{"description": _E}]},
+    "exception-value": {"exception": {"values": [{"value": _E}]}},
+}
+
+
+@pytest.mark.parametrize("level", [BASIC, SENSITIVE], ids=["basic", "sensitive"])
+@pytest.mark.parametrize("surface", sorted(_BYTES_SURFACES))
+def test_bytes_leaf_decoded_exactly_once_per_surface(
+    monkeypatch: pytest.MonkeyPatch, surface: str, level: PiiLevel
+) -> None:
+    calls: List[Any] = []
+    real = config._decode_bytes_leaf
+    monkeypatch.setattr(config, "_decode_bytes_leaf", lambda v: (calls.append(v), real(v))[1])
+    out = scrub(copy.deepcopy(_BYTES_SURFACES[surface]), level)
+    assert len(calls) == 1
+    assert "alice@" not in repr(out)
+    _cell(f"bytes:{surface}:{level.name}", out)
+
+
+def _nest(depth: int) -> Dict[str, Any]:
+    node: Dict[str, Any] = {"e": "alice@example.com"}
+    for _ in range(depth):
+        node = {"k": node}
+    return node
+
+
+@pytest.mark.parametrize("surface", ["data", "extra", "contexts", "crumb", "tags"])
+def test_depth_200_event_scrubs_on_every_surface(surface: str) -> None:
+    node = _nest(200)
+    event = {
+        "data": {"request": {"data": node}},
+        "extra": {"extra": node},
+        "contexts": {"contexts": {"c": node}},
+        "crumb": {"breadcrumbs": {"values": [{"data": node}]}},
+        "tags": {"tags": {"t": node}},
+    }[surface]
+    assert "alice@" not in repr(scrub(event, SENSITIVE))
+
+
+@pytest.mark.xfail(strict=True, reason="S1, after S4, removes the whole-event bytes pre-pass")
+def test_scrub_event_never_normalizes_the_whole_event(monkeypatch: pytest.MonkeyPatch) -> None:
+    event: Dict[str, Any] = {"message": b"alice@example.com"}
+    real = config._normalize_bytes_leaves
+
+    def spy(obj: Any) -> Any:
+        assert obj is not event
+        return real(obj)
+
+    monkeypatch.setattr(config, "_normalize_bytes_leaves", spy)
+    scrub(event, BASIC)
+
+
+# --- shapes _fused_reference owns today (S2) -----------------------------------------
+_REF_SHAPES: Dict[str, Dict[str, Any]] = {
+    "tuple": {"extra": ("alice@example.com", b"alice@example.com", {"phone": "1"}, ("a@b.co",))},
+    "frozenset": {"extra": frozenset({1, 2})},
+    "tuple-pairs": {"data": [("phone", "0812345678"), ("e", b"a@b.co")]},
+    "bytes-key-pairs": {"data": [[b"phone", "0812345678"]]},
+    "nested-in-list": {"l": [("a@b.co",), frozenset({1})]},
+}
+
+
+@pytest.mark.parametrize("level", [BASIC, SENSITIVE], ids=["basic", "sensitive"])
+@pytest.mark.parametrize("case", sorted(_REF_SHAPES))
+def test_fused_walk_reference_shapes_golden(case: str, level: PiiLevel) -> None:
+    opts, _, content = config._build_opts(level, "salt", None, None, None)
+    out = config._fused_walk(copy.deepcopy(_REF_SHAPES[case]), content, opts)
+    _cell(f"shapes:{case}:{level.name}", out)
+
+
+def test_fused_walk_aliased_children_in_tuple_and_pair_parents() -> None:
+    shared = {"phone": "0812345678", "ip": "192.0.2.1"}
+    node = {"a": (shared, shared), "b": [shared], "data": [("x", shared)]}
+    opts, _, content = config._build_opts(SENSITIVE, "salt", None, None, frozenset({"ip"}))
+    out = config._fused_walk(node, content, opts)
+    copies = [out["a"][0], out["a"][1], out["b"][0], out["data"][0][1]]
+    assert all(c == copies[0] for c in copies)
+    assert copies[0]["ip"] == _hash("192.0.2.1")
+    assert shared == {"phone": "0812345678", "ip": "192.0.2.1"}
+
+
+def test_masked_key_collision_order_in_tuple_and_pair_parents() -> None:
+    keys = {"alice@example.com": 1, "amy@example.com": 2}
+    opts, _, content = config._build_opts(BASIC, "salt", None, None, None)
+    out = config._fused_walk({"t": (dict(keys),), "data": [("k", dict(keys))]}, content, opts)
+    for got in (out["t"][0], out["data"][0][1]):
+        assert list(got) == ["a***@example.com", "a***@example.com#2"]
+
+
+# --- request and metadata sections (S3) ----------------------------------------------
+_REQUEST_SHAPES: Dict[str, Dict[str, Any]] = {
+    "headers-dict": {"headers": {"Authorization": "x", "Referer": "https://h/p?e=a@b.co"}},
+    "headers-pairs": {"headers": [["Authorization", "x"], ["X-Next", "/s?phone=0812345678"]]},
+    "headers-tuples": {"headers": (("Authorization", "x"), ("X-Real-IP", "192.0.2.1"))},
+    "cookies-dict": {"cookies": {"s": "x"}},
+    "cookies-str": {"cookies": "s=x"},
+    "env": {
+        "env": {
+            "QUERY_STRING": "phone=0812345678",
+            "HTTP_REFERER": "https://h/p?e=a@b.co",
+            "REMOTE_ADDR": "192.0.2.1",
+        }
+    },
+    "query-str": {"query_string": "phone=0812345678&k=v&note=n"},
+    "query-pairs": {"query_string": [["phone", "0812345678"], ["token", ["a@b.co", "s"]]]},
+    "data-dict": {"data": {"phone": "0812345678", "next": "/s?e=a@b.co"}},
+    "data-json": {"data": '{"phone": "0812345678", "k": "v"}'},
+    "data-form": {"data": "phone=0812345678&k=v"},
+    "url": {"url": "https://h/p?phone=0812345678#access_token=x", "fragment": "e=a@b.co"},
+}
+
+
+@pytest.mark.parametrize("variant", sorted(_VARIANTS))
+@pytest.mark.parametrize("shape", sorted(_REQUEST_SHAPES))
+def test_request_section_golden(shape: str, variant: str) -> None:
+    level, hsh, mask = _VARIANTS[variant]
+    event = {"request": copy.deepcopy(_REQUEST_SHAPES[shape])}
+    _cell(f"section:{shape}:{variant}", scrub(event, level, hsh, mask))
+
+
+@pytest.mark.parametrize("variant", sorted(_VARIANTS))
+def test_metadata_section_golden(variant: str) -> None:
+    level, hsh, mask = _VARIANTS[variant]
+    event = {
+        "server_name": "a@b.co",
+        "release": "1.0",
+        "tags": [["phone", "0812345678"], ["k", "v"]],
+        "logentry": {"message": "%s", "params": ["a@b.co", {"phone": "1"}]},
+        "transaction": "/s?phone=0812345678",
+        "breadcrumbs": {"values": [{"category": "note", "message": "a@b.co"}]},
+        "spans": [{"op": "db", "description": "SELECT 1", "tags": {"phone": "1"}}],
+    }
+    _cell(f"section:metadata:{variant}", scrub(event, level, hsh, mask))
+
+
+# --- end state (S4, then S1) ---------------------------------------------------------
+_EXEMPT = {"_redact_app_secrets", "_hold_fusable", "_hash_ip_fields", "trim_masked_names_in_place"}
+
+
+def _not_walked_once(
+    monkeypatch: pytest.MonkeyPatch, level: PiiLevel, exempt: Set[str]
+) -> Dict[str, List[str]]:
+    _visits(monkeypatch, _ledger_event(), level)
+    by: Dict[str, Set[str]] = {}
+    for tag, name in _SEEN:
+        by.setdefault(tag, set()).add(name)
+    return {t: sorted(n - exempt) for t, n in by.items() if len(n - exempt) != 1}
+
+
+@pytest.mark.xfail(strict=True, reason="S4 folds the value rules into the section dispatch")
+@pytest.mark.parametrize("level", [BASIC, SENSITIVE], ids=["basic", "sensitive"])
+def test_one_walk_per_container_beside_bytes_pass(
+    monkeypatch: pytest.MonkeyPatch, level: PiiLevel
+) -> None:
+    exempt = _EXEMPT | {"_normalize_bytes_leaves"}
+    assert _not_walked_once(monkeypatch, level, exempt) == {}
+
+
+@pytest.mark.xfail(strict=True, reason="S4, then S1, leave one scrubbing walk per container")
+@pytest.mark.parametrize("level", [BASIC, SENSITIVE], ids=["basic", "sensitive"])
+def test_one_scrubbing_traversal_per_container(
+    monkeypatch: pytest.MonkeyPatch, level: PiiLevel
+) -> None:
+    assert _not_walked_once(monkeypatch, level, _EXEMPT) == {}

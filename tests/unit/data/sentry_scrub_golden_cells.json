@@ -1,4 +1,302 @@
 {
+ "bytes-containers:basic": {
+  "breadcrumbs": {
+   "values": [
+    {
+     "data": {
+      "phone": "08***"
+     },
+     "message": "a***@example.com"
+    }
+   ]
+  },
+  "exception": {
+   "values": [
+    {
+     "stacktrace": {
+      "frames": [
+       {
+        "vars": {
+         "phone": "08***"
+        }
+       }
+      ]
+     }
+    }
+   ]
+  },
+  "request": {
+   "data": {
+    "phone": "08***"
+   },
+   "headers": {
+    "X-Note": "a***@example.com"
+   }
+  },
+  "spans": [
+   {
+    "data": {
+     "phone": "08***"
+    },
+    "description": "a***@example.com"
+   }
+  ],
+  "tags": {
+   "phone": "08***"
+  }
+ },
+ "bytes-containers:sensitive": {
+  "breadcrumbs": {
+   "values": [
+    {
+     "data": {
+      "phone": "08***"
+     },
+     "message": "a***@example.com"
+    }
+   ]
+  },
+  "exception": {
+   "values": [
+    {
+     "stacktrace": {
+      "frames": [
+       {
+        "vars": {
+         "phone": "08***"
+        }
+       }
+      ]
+     }
+    }
+   ]
+  },
+  "request": {
+   "data": {
+    "phone": "08***"
+   },
+   "headers": {
+    "X-Note": "a***@example.com"
+   }
+  },
+  "spans": [
+   {
+    "data": {
+     "phone": "08***"
+    },
+    "description": "a***@example.com"
+   }
+  ],
+  "tags": {
+   "phone": "08***"
+  }
+ },
+ "bytes-containers:sensitive-ops": {
+  "breadcrumbs": {
+   "values": [
+    {
+     "data": {
+      "phone": "08***"
+     },
+     "message": "a***@example.com"
+    }
+   ]
+  },
+  "exception": {
+   "values": [
+    {
+     "stacktrace": {
+      "frames": [
+       {
+        "vars": {
+         "phone": "08***"
+        }
+       }
+      ]
+     }
+    }
+   ]
+  },
+  "request": {
+   "data": {
+    "phone": "08***"
+   },
+   "headers": {
+    "X-Note": "a***@example.com"
+   }
+  },
+  "spans": [
+   {
+    "data": {
+     "phone": "08***"
+    },
+    "description": "a***@example.com"
+   }
+  ],
+  "tags": {
+   "phone": "08***"
+  }
+ },
+ "bytes:contexts:BASIC": {
+  "contexts": {
+   "c": {
+    "e": "a***@example.com"
+   }
+  }
+ },
+ "bytes:contexts:SENSITIVE": {
+  "contexts": {
+   "c": {
+    "e": "a***@example.com"
+   }
+  }
+ },
+ "bytes:crumb-message:BASIC": {
+  "breadcrumbs": {
+   "values": [
+    {
+     "message": "a***@example.com"
+    }
+   ]
+  }
+ },
+ "bytes:crumb-message:SENSITIVE": {
+  "breadcrumbs": {
+   "values": [
+    {
+     "message": "a***@example.com"
+    }
+   ]
+  }
+ },
+ "bytes:data:BASIC": {
+  "request": {
+   "data": {
+    "a": "a***@example.com"
+   }
+  }
+ },
+ "bytes:data:SENSITIVE": {
+  "request": {
+   "data": {
+    "a": "a***@example.com"
+   }
+  }
+ },
+ "bytes:env:BASIC": {
+  "request": {
+   "env": {
+    "X": "a***@example.com"
+   }
+  }
+ },
+ "bytes:env:SENSITIVE": {
+  "request": {
+   "env": {
+    "X": "a***@example.com"
+   }
+  }
+ },
+ "bytes:exception-value:BASIC": {
+  "exception": {
+   "values": [
+    {
+     "value": "a***@example.com"
+    }
+   ]
+  }
+ },
+ "bytes:exception-value:SENSITIVE": {
+  "exception": {
+   "values": [
+    {
+     "value": "a***@example.com"
+    }
+   ]
+  }
+ },
+ "bytes:extra:BASIC": {
+  "extra": {
+   "e": "a***@example.com"
+  }
+ },
+ "bytes:extra:SENSITIVE": {
+  "extra": {
+   "e": "a***@example.com"
+  }
+ },
+ "bytes:headers-key:BASIC": {
+  "request": {
+   "headers": {
+    "X-Note": "a***@example.com"
+   }
+  }
+ },
+ "bytes:headers-key:SENSITIVE": {
+  "request": {
+   "headers": {
+    "X-Note": "a***@example.com"
+   }
+  }
+ },
+ "bytes:headers-value:BASIC": {
+  "request": {
+   "headers": {
+    "X-Note": "a***@example.com"
+   }
+  }
+ },
+ "bytes:headers-value:SENSITIVE": {
+  "request": {
+   "headers": {
+    "X-Note": "a***@example.com"
+   }
+  }
+ },
+ "bytes:message:BASIC": {
+  "message": "a***@example.com"
+ },
+ "bytes:message:SENSITIVE": {
+  "message": "a***@example.com"
+ },
+ "bytes:params:BASIC": {
+  "logentry": {
+   "params": [
+    "a***@example.com"
+   ]
+  }
+ },
+ "bytes:params:SENSITIVE": {
+  "logentry": {
+   "params": [
+    "a***@example.com"
+   ]
+  }
+ },
+ "bytes:span-description:BASIC": {
+  "spans": [
+   {
+    "description": "a***@example.com"
+   }
+  ]
+ },
+ "bytes:span-description:SENSITIVE": {
+  "spans": [
+   {
+    "description": "a***@example.com"
+   }
+  ]
+ },
+ "bytes:tags:BASIC": {
+  "tags": {
+   "t": "a***@example.com"
+  }
+ },
+ "bytes:tags:SENSITIVE": {
+  "tags": {
+   "t": "a***@example.com"
+  }
+ },
  "corpus": [
   "44136fa355b3678a1146ad16f7e8649e94fb4fc21fe77e8310c060f61caaff8a",
   "195f2f042645d7ad1d9c39496d87b7b47f9855d29602112508d45578f400fd0e",
@@ -401,6 +699,791 @@
   "3cc66b7d41a52e101cfe47c54922a87ac47317fa800772f731f8118e3303cfec",
   "385ae7527866e845a8728ab93e5f87181af73ccb2a0864aee48712655f817a9f"
  ],
+ "ledger:BASIC": {
+  "<event>": [
+   5,
+   8
+  ],
+  "breadcrumbs": [
+   3,
+   3
+  ],
+  "breadcrumbs.values": [
+   6,
+   6
+  ],
+  "breadcrumbs.values[]": [
+   5,
+   5
+  ],
+  "breadcrumbs.values[].data": [
+   3,
+   3
+  ],
+  "contexts": [
+   3,
+   3
+  ],
+  "contexts.c": [
+   3,
+   3
+  ],
+  "exception": [
+   3,
+   3
+  ],
+  "exception.values": [
+   6,
+   6
+  ],
+  "exception.values[]": [
+   4,
+   4
+  ],
+  "exception.values[].stacktrace": [
+   3,
+   3
+  ],
+  "exception.values[].stacktrace.frames": [
+   6,
+   6
+  ],
+  "exception.values[].stacktrace.frames[]": [
+   5,
+   5
+  ],
+  "exception.values[].stacktrace.frames[].vars": [
+   3,
+   3
+  ],
+  "extra": [
+   3,
+   3
+  ],
+  "logentry": [
+   3,
+   3
+  ],
+  "logentry.params": [
+   5,
+   5
+  ],
+  "request": [
+   4,
+   4
+  ],
+  "request.data": [
+   4,
+   4
+  ],
+  "request.env": [
+   4,
+   4
+  ],
+  "request.headers": [
+   4,
+   6
+  ],
+  "request.query_string": [
+   4,
+   4
+  ],
+  "request.query_string[]": [
+   3,
+   3
+  ],
+  "spans": [
+   6,
+   7
+  ],
+  "spans[]": [
+   5,
+   5
+  ],
+  "spans[].data": [
+   3,
+   3
+  ],
+  "spans[].tags": [
+   5,
+   5
+  ],
+  "tags": [
+   5,
+   5
+  ],
+  "user": [
+   3,
+   3
+  ]
+ },
+ "ledger:SENSITIVE": {
+  "<event>": [
+   5,
+   8
+  ],
+  "breadcrumbs": [
+   3,
+   3
+  ],
+  "breadcrumbs.values": [
+   6,
+   6
+  ],
+  "breadcrumbs.values[]": [
+   5,
+   5
+  ],
+  "breadcrumbs.values[].data": [
+   3,
+   3
+  ],
+  "contexts": [
+   3,
+   3
+  ],
+  "contexts.c": [
+   3,
+   3
+  ],
+  "exception": [
+   3,
+   3
+  ],
+  "exception.values": [
+   6,
+   6
+  ],
+  "exception.values[]": [
+   4,
+   4
+  ],
+  "exception.values[].stacktrace": [
+   3,
+   3
+  ],
+  "exception.values[].stacktrace.frames": [
+   6,
+   6
+  ],
+  "exception.values[].stacktrace.frames[]": [
+   5,
+   5
+  ],
+  "exception.values[].stacktrace.frames[].vars": [
+   3,
+   3
+  ],
+  "extra": [
+   3,
+   3
+  ],
+  "logentry": [
+   3,
+   3
+  ],
+  "logentry.params": [
+   5,
+   5
+  ],
+  "request": [
+   4,
+   4
+  ],
+  "request.data": [
+   4,
+   4
+  ],
+  "request.env": [
+   5,
+   5
+  ],
+  "request.headers": [
+   5,
+   7
+  ],
+  "request.query_string": [
+   4,
+   4
+  ],
+  "request.query_string[]": [
+   3,
+   3
+  ],
+  "spans": [
+   6,
+   7
+  ],
+  "spans[]": [
+   5,
+   5
+  ],
+  "spans[].data": [
+   3,
+   3
+  ],
+  "spans[].tags": [
+   5,
+   5
+  ],
+  "tags": [
+   5,
+   5
+  ],
+  "user": [
+   3,
+   3
+  ]
+ },
+ "output-step:BASIC": {
+  "breadcrumbs": {
+   "values": [
+    {
+     "data": {
+      "e": "/u/j***@example.com"
+     },
+     "message": "/u/j***@example.com"
+    }
+   ]
+  },
+  "contexts": {
+   "c": {
+    "e": "/u/j***@example.com"
+   }
+  },
+  "exception": {
+   "values": [
+    {
+     "stacktrace": {
+      "frames": [
+       {
+        "vars": {
+         "e": "/u/j***@example.com"
+        }
+       }
+      ]
+     },
+     "value": "/u/j***@example.com"
+    }
+   ]
+  },
+  "extra": {
+   "e": "/u/j***@example.com"
+  },
+  "logentry": {
+   "message": "/u/j***@example.com",
+   "params": [
+    "/u/j***@example.com"
+   ]
+  },
+  "message": "/u/j***@example.com",
+  "request": {
+   "data": "{\"e\": \"/u/john.jos\\\\x***@example.com\"}",
+   "env": {
+    "X": "/u/j***@example.com"
+   },
+   "headers": {
+    "X-A": "/u/j***@example.com"
+   },
+   "query_string": {
+    "q": "/u/j***@example.com"
+   },
+   "url": "https://h/u/j***@example.com"
+  },
+  "server_name": "/u/j***@example.com",
+  "spans": [
+   {
+    "data": {
+     "e": "/u/j***@example.com"
+    },
+    "description": "/u/j***@example.com",
+    "tags": {
+     "t": "/u/j***@example.com"
+    }
+   }
+  ],
+  "tags": {
+   "t": "/u/j***@example.com"
+  },
+  "transaction": "/u/j***@example.com",
+  "user": {
+   "n": "/u/j***@example.com"
+  }
+ },
+ "output-step:SENSITIVE": {
+  "breadcrumbs": {
+   "values": [
+    {
+     "data": {
+      "e": "/u/j***@example.com"
+     },
+     "message": "/u/j***@example.com"
+    }
+   ]
+  },
+  "contexts": {
+   "c": {
+    "e": "/u/j***@example.com"
+   }
+  },
+  "exception": {
+   "values": [
+    {
+     "stacktrace": {
+      "frames": [
+       {
+        "vars": {
+         "e": "/u/j***@example.com"
+        }
+       }
+      ]
+     },
+     "value": "/u/j***@example.com"
+    }
+   ]
+  },
+  "extra": {
+   "e": "/u/j***@example.com"
+  },
+  "logentry": {
+   "message": "/u/j***@example.com",
+   "params": [
+    "/u/j***@example.com"
+   ]
+  },
+  "message": "/u/j***@example.com",
+  "request": {
+   "data": "{\"e\": \"/u/john.jos\\\\x***@example.com\"}",
+   "env": {
+    "X": "/u/j***@example.com"
+   },
+   "headers": {
+    "X-A": "/u/j***@example.com"
+   },
+   "query_string": {
+    "q": "/u/j***@example.com"
+   },
+   "url": "https://h/u/j***@example.com"
+  },
+  "server_name": "/u/j***@example.com",
+  "spans": [
+   {
+    "data": {
+     "e": "/u/j***@example.com"
+    },
+    "description": "/u/j***@example.com",
+    "tags": {
+     "t": "/u/j***@example.com"
+    }
+   }
+  ],
+  "tags": {
+   "t": "/u/j***@example.com"
+  },
+  "transaction": "/u/j***@example.com",
+  "user": {
+   "n": "/u/j***@example.com"
+  }
+ },
+ "section:cookies-dict:basic": {
+  "request": {
+   "cookies": "[Filtered]"
+  }
+ },
+ "section:cookies-dict:sensitive": {
+  "request": {
+   "cookies": "[Filtered]"
+  }
+ },
+ "section:cookies-dict:sensitive-ops": {
+  "request": {
+   "cookies": "[Filtered]"
+  }
+ },
+ "section:cookies-str:basic": {
+  "request": {
+   "cookies": "[Filtered]"
+  }
+ },
+ "section:cookies-str:sensitive": {
+  "request": {
+   "cookies": "[Filtered]"
+  }
+ },
+ "section:cookies-str:sensitive-ops": {
+  "request": {
+   "cookies": "[Filtered]"
+  }
+ },
+ "section:data-dict:basic": {
+  "request": {
+   "data": {
+    "next": "/s?e=a%2A%2A%2A%40b.co",
+    "phone": "08***"
+   }
+  }
+ },
+ "section:data-dict:sensitive": {
+  "request": {
+   "data": {
+    "next": "/s?e=a%2A%2A%2A%40b.co",
+    "phone": "08***"
+   }
+  }
+ },
+ "section:data-dict:sensitive-ops": {
+  "request": {
+   "data": {
+    "next": "/s?e=a%2A%2A%2A%40b.co",
+    "phone": "08***"
+   }
+  }
+ },
+ "section:data-form:basic": {
+  "request": {
+   "data": "phone=08%2A%2A%2A&k=v"
+  }
+ },
+ "section:data-form:sensitive": {
+  "request": {
+   "data": "phone=08%2A%2A%2A&k=v"
+  }
+ },
+ "section:data-form:sensitive-ops": {
+  "request": {
+   "data": "phone=08%2A%2A%2A&k=10613d36c7aec798ebb5c9a69982cbe40592503271680b6a623791edf8870080"
+  }
+ },
+ "section:data-json:basic": {
+  "request": {
+   "data": "{\"phone\": \"08***\", \"k\": \"v\"}"
+  }
+ },
+ "section:data-json:sensitive": {
+  "request": {
+   "data": "{\"phone\": \"08***\", \"k\": \"v\"}"
+  }
+ },
+ "section:data-json:sensitive-ops": {
+  "request": {
+   "data": "{\"phone\": \"08***\", \"k\": \"10613d36c7aec798ebb5c9a69982cbe40592503271680b6a623791edf8870080\"}"
+  }
+ },
+ "section:env:basic": {
+  "request": {
+   "env": {
+    "HTTP_REFERER": "https://h/p?e=a***@b.co",
+    "QUERY_STRING": "phone=08%2A%2A%2A",
+    "REMOTE_ADDR": "192.0.2.1"
+   }
+  }
+ },
+ "section:env:sensitive": {
+  "request": {
+   "env": {
+    "HTTP_REFERER": "https://h/p?e=a***@b.co",
+    "QUERY_STRING": "phone=08%2A%2A%2A",
+    "REMOTE_ADDR": "0c6fccd1f6f214510508fb9f056864a2115dd4653542cb62906ff08344e4566f"
+   }
+  }
+ },
+ "section:env:sensitive-ops": {
+  "request": {
+   "env": {
+    "HTTP_REFERER": "https://h/p?e=a***@b.co",
+    "QUERY_STRING": "phone=08%2A%2A%2A",
+    "REMOTE_ADDR": "0c6fccd1f6f214510508fb9f056864a2115dd4653542cb62906ff08344e4566f"
+   }
+  }
+ },
+ "section:headers-dict:basic": {
+  "request": {
+   "headers": {
+    "Referer": "https://h/p?e=a***@b.co"
+   }
+  }
+ },
+ "section:headers-dict:sensitive": {
+  "request": {
+   "headers": {
+    "Referer": "https://h/p?e=a***@b.co"
+   }
+  }
+ },
+ "section:headers-dict:sensitive-ops": {
+  "request": {
+   "headers": {
+    "Referer": "https://h/p?e=a***@b.co"
+   }
+  }
+ },
+ "section:headers-pairs:basic": {
+  "request": {
+   "headers": [
+    [
+     "X-Next",
+     "/s?phone=08%2A%2A%2A"
+    ]
+   ]
+  }
+ },
+ "section:headers-pairs:sensitive": {
+  "request": {
+   "headers": [
+    [
+     "X-Next",
+     "/s?phone=08%2A%2A%2A"
+    ]
+   ]
+  }
+ },
+ "section:headers-pairs:sensitive-ops": {
+  "request": {
+   "headers": [
+    [
+     "X-Next",
+     "/s?phone=08%2A%2A%2A"
+    ]
+   ]
+  }
+ },
+ "section:headers-tuples:basic": {
+  "request": {
+   "headers": [
+    [
+     "X-Real-IP",
+     "192.0.2.1"
+    ]
+   ]
+  }
+ },
+ "section:headers-tuples:sensitive": {
+  "request": {
+   "headers": [
+    [
+     "X-Real-IP",
+     "0c6fccd1f6f214510508fb9f056864a2115dd4653542cb62906ff08344e4566f"
+    ]
+   ]
+  }
+ },
+ "section:headers-tuples:sensitive-ops": {
+  "request": {
+   "headers": [
+    [
+     "X-Real-IP",
+     "0c6fccd1f6f214510508fb9f056864a2115dd4653542cb62906ff08344e4566f"
+    ]
+   ]
+  }
+ },
+ "section:metadata:basic": {
+  "breadcrumbs": {
+   "values": [
+    {
+     "category": "note",
+     "message": "a***@b.co"
+    }
+   ]
+  },
+  "logentry": {
+   "message": "%s",
+   "params": [
+    "a***@b.co",
+    {
+     "phone": "***"
+    }
+   ]
+  },
+  "release": "1.0",
+  "server_name": "a***@b.co",
+  "spans": [
+   {
+    "description": "[Filtered]",
+    "op": "db",
+    "tags": {
+     "phone": "***"
+    }
+   }
+  ],
+  "tags": [
+   [
+    "phone",
+    "08***"
+   ],
+   [
+    "k",
+    "v"
+   ]
+  ],
+  "transaction": "/s?phone=08%2A%2A%2A"
+ },
+ "section:metadata:sensitive": {
+  "breadcrumbs": {
+   "values": [
+    {
+     "category": "note",
+     "message": "a***@b.co"
+    }
+   ]
+  },
+  "logentry": {
+   "message": "%s",
+   "params": [
+    "a***@b.co",
+    {
+     "phone": "***"
+    }
+   ]
+  },
+  "release": "1.0",
+  "server_name": "a***@b.co",
+  "spans": [
+   {
+    "description": "[Filtered]",
+    "op": "db",
+    "tags": {
+     "phone": "***"
+    }
+   }
+  ],
+  "tags": [
+   [
+    "phone",
+    "08***"
+   ],
+   [
+    "k",
+    "v"
+   ]
+  ],
+  "transaction": "/s?phone=08%2A%2A%2A"
+ },
+ "section:metadata:sensitive-ops": {
+  "breadcrumbs": {
+   "values": [
+    {
+     "category": "note",
+     "message": "a***@b.co"
+    }
+   ]
+  },
+  "logentry": {
+   "message": "%s",
+   "params": [
+    "a***@b.co",
+    {
+     "phone": "***"
+    }
+   ]
+  },
+  "release": "1.0",
+  "server_name": "a***@b.co",
+  "spans": [
+   {
+    "description": "[Filtered]",
+    "op": "db",
+    "tags": {
+     "phone": "***"
+    }
+   }
+  ],
+  "tags": [
+   [
+    "phone",
+    "08***"
+   ],
+   [
+    "k",
+    "10613d36c7aec798ebb5c9a69982cbe40592503271680b6a623791edf8870080"
+   ]
+  ],
+  "transaction": "/s?phone=08%2A%2A%2A"
+ },
+ "section:query-pairs:basic": {
+  "request": {
+   "query_string": [
+    [
+     "phone",
+     "08***"
+    ],
+    [
+     "token",
+     [
+      "REDACTED",
+      "REDACTED"
+     ]
+    ]
+   ]
+  }
+ },
+ "section:query-pairs:sensitive": {
+  "request": {
+   "query_string": [
+    [
+     "phone",
+     "08***"
+    ],
+    [
+     "token",
+     [
+      "REDACTED",
+      "REDACTED"
+     ]
+    ]
+   ]
+  }
+ },
+ "section:query-pairs:sensitive-ops": {
+  "request": {
+   "query_string": [
+    [
+     "phone",
+     "08***"
+    ],
+    [
+     "token",
+     [
+      "REDACTED",
+      "REDACTED"
+     ]
+    ]
+   ]
+  }
+ },
+ "section:query-str:basic": {
+  "request": {
+   "query_string": "phone=08%2A%2A%2A&k=v&note=n"
+  }
+ },
+ "section:query-str:sensitive": {
+  "request": {
+   "query_string": "phone=08%2A%2A%2A&k=v&note=n"
+  }
+ },
+ "section:query-str:sensitive-ops": {
+  "request": {
+   "query_string": "phone=08%2A%2A%2A&k=10613d36c7aec798ebb5c9a69982cbe40592503271680b6a623791edf8870080&note=%2A%2A%2A"
+  }
+ },
+ "section:url:basic": {
+  "request": {
+   "fragment": "[Filtered]",
+   "url": "https://h/p?phone=08%2A%2A%2A#[Filtered]"
+  }
+ },
+ "section:url:sensitive": {
+  "request": {
+   "fragment": "[Filtered]",
+   "url": "https://h/p?phone=08%2A%2A%2A#[Filtered]"
+  }
+ },
+ "section:url:sensitive-ops": {
+  "request": {
+   "fragment": "[Filtered]",
+   "url": "https://h/p?phone=08%2A%2A%2A#[Filtered]"
+  }
+ },
  "sets:basic": {
   "extra": {
    "f": [
@@ -566,6 +1649,102 @@
    [
     "who",
     "a***@example.com"
+   ]
+  ]
+ },
+ "shapes:bytes-key-pairs:BASIC": {
+  "data": [
+   [
+    "phone",
+    "08***"
+   ]
+  ]
+ },
+ "shapes:bytes-key-pairs:SENSITIVE": {
+  "data": [
+   [
+    "phone",
+    "08***"
+   ]
+  ]
+ },
+ "shapes:frozenset:BASIC": {
+  "extra": [
+   1,
+   2
+  ]
+ },
+ "shapes:frozenset:SENSITIVE": {
+  "extra": [
+   1,
+   2
+  ]
+ },
+ "shapes:nested-in-list:BASIC": {
+  "l": [
+   [
+    "a***@b.co"
+   ],
+   [
+    1
+   ]
+  ]
+ },
+ "shapes:nested-in-list:SENSITIVE": {
+  "l": [
+   [
+    "a***@b.co"
+   ],
+   [
+    1
+   ]
+  ]
+ },
+ "shapes:tuple-pairs:BASIC": {
+  "data": [
+   [
+    "phone",
+    "08***"
+   ],
+   [
+    "e",
+    "a***@b.co"
+   ]
+  ]
+ },
+ "shapes:tuple-pairs:SENSITIVE": {
+  "data": [
+   [
+    "phone",
+    "08***"
+   ],
+   [
+    "e",
+    "a***@b.co"
+   ]
+  ]
+ },
+ "shapes:tuple:BASIC": {
+  "extra": [
+   "a***@example.com",
+   "a***@example.com",
+   {
+    "phone": "***"
+   },
+   [
+    "a***@b.co"
+   ]
+  ]
+ },
+ "shapes:tuple:SENSITIVE": {
+  "extra": [
+   "a***@example.com",
+   "a***@example.com",
+   {
+    "phone": "***"
+   },
+   [
+    "a***@b.co"
    ]
   ]
  },
@@ -769,5 +1948,191 @@
    "email": "a***@example.com"
   },
   "x": 1
- }
+ },
+ "unowned:basic": [
+  {
+   "a***@example.com": 1,
+   "breadcrumbs": {
+    "other": "a***@example.com",
+    "values": [
+     "a***@example.com",
+     {
+      "a***@example.com": 1
+     }
+    ]
+   },
+   "contexts": [
+    "a***@example.com"
+   ],
+   "exception": "a***@example.com",
+   "extra": "a***@example.com",
+   "foo": {
+    "n": [
+     "a***@example.com"
+    ]
+   },
+   "logentry": "a***@example.com",
+   "request": {
+    "a***@example.com": "v",
+    "inferred": {
+     "n": "a***@example.com"
+    },
+    "other": [
+     "a***@example.com"
+    ]
+   },
+   "spans": [
+    "a***@example.com",
+    {
+     "a***@example.com": 1,
+     "other": {
+      "n": "a***@example.com"
+     }
+    }
+   ],
+   "tags": "a***@example.com",
+   "threads": {
+    "values": [
+     "a***@example.com",
+     {
+      "a***@example.com": 1,
+      "stacktrace": "a***@example.com"
+     }
+    ]
+   },
+   "user": [
+    "a***@example.com"
+   ]
+  },
+  {
+   "breadcrumbs": "a***@example.com",
+   "request": "a***@example.com",
+   "spans": "a***@example.com",
+   "threads": "a***@example.com"
+  }
+ ],
+ "unowned:sensitive": [
+  {
+   "a***@example.com": 1,
+   "breadcrumbs": {
+    "other": "a***@example.com",
+    "values": [
+     "a***@example.com",
+     {
+      "a***@example.com": 1
+     }
+    ]
+   },
+   "contexts": [
+    "a***@example.com"
+   ],
+   "exception": "a***@example.com",
+   "extra": "a***@example.com",
+   "foo": {
+    "n": [
+     "a***@example.com"
+    ]
+   },
+   "logentry": "a***@example.com",
+   "request": {
+    "a***@example.com": "v",
+    "inferred": {
+     "n": "a***@example.com"
+    },
+    "other": [
+     "a***@example.com"
+    ]
+   },
+   "spans": [
+    "a***@example.com",
+    {
+     "a***@example.com": 1,
+     "other": {
+      "n": "a***@example.com"
+     }
+    }
+   ],
+   "tags": "a***@example.com",
+   "threads": {
+    "values": [
+     "a***@example.com",
+     {
+      "a***@example.com": 1,
+      "stacktrace": "a***@example.com"
+     }
+    ]
+   },
+   "user": [
+    "a***@example.com"
+   ]
+  },
+  {
+   "breadcrumbs": "a***@example.com",
+   "request": "a***@example.com",
+   "spans": "a***@example.com",
+   "threads": "a***@example.com"
+  }
+ ],
+ "unowned:sensitive-ops": [
+  {
+   "a***@example.com": 1,
+   "breadcrumbs": {
+    "other": "a***@example.com",
+    "values": [
+     "a***@example.com",
+     {
+      "a***@example.com": 1
+     }
+    ]
+   },
+   "contexts": [
+    "a***@example.com"
+   ],
+   "exception": "a***@example.com",
+   "extra": "a***@example.com",
+   "foo": {
+    "n": [
+     "a***@example.com"
+    ]
+   },
+   "logentry": "a***@example.com",
+   "request": {
+    "a***@example.com": "v",
+    "inferred": {
+     "n": "a***@example.com"
+    },
+    "other": [
+     "a***@example.com"
+    ]
+   },
+   "spans": [
+    "a***@example.com",
+    {
+     "a***@example.com": 1,
+     "other": {
+      "n": "a***@example.com"
+     }
+    }
+   ],
+   "tags": "a***@example.com",
+   "threads": {
+    "values": [
+     "a***@example.com",
+     {
+      "a***@example.com": 1,
+      "stacktrace": "a***@example.com"
+     }
+    ]
+   },
+   "user": [
+    "a***@example.com"
+   ]
+  },
+  {
+   "breadcrumbs": "a***@example.com",
+   "request": "a***@example.com",
+   "spans": "a***@example.com",
+   "threads": "a***@example.com"
+  }
+ ]
 }
