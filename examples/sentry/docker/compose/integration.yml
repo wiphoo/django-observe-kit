@@ -32,7 +32,7 @@ services:
     restart: unless-stopped
 
   glitchtip-web:
-    image: glitchtip/glitchtip:latest
+    image: glitchtip/glitchtip:7.0.1
     container_name: example-observe-kit-glitchtip-web
     environment:
       - SECRET_KEY=${GLITCHTIP_SECRET_KEY}
@@ -48,27 +48,6 @@ services:
       - GLITCHTIP_MAX_EVENT_LIFE_DAYS=30
     ports:
       - "127.0.0.1:${GLITCHTIP_PORT:-8080}:8000"
-    depends_on:
-      postgres:
-        condition: service_healthy
-      redis:
-        condition: service_healthy
-    command: ["./bin/start.sh"]
-    restart: unless-stopped
-
-  glitchtip-worker:
-    image: glitchtip/glitchtip:latest
-    container_name: example-observe-kit-glitchtip-worker
-    environment:
-      - SECRET_KEY=${GLITCHTIP_SECRET_KEY}
-      - DATABASE_URL=postgres://${GLITCHTIP_POSTGRES_USER:-glitchtip}:${GLITCHTIP_POSTGRES_PASSWORD:-glitchtip}@postgres:5432/${GLITCHTIP_POSTGRES_DB:-glitchtip}
-      - REDIS_URL=redis://redis:6379/0
-      - VALKEY_URL=redis://redis:6379/0
-      - EMAIL_URL=${GLITCHTIP_EMAIL_URL:-consolemail://}
-      - DEFAULT_FROM_EMAIL=${GLITCHTIP_DEFAULT_FROM_EMAIL:-glitchtip@example.com}
-      - GLITCHTIP_DOMAIN=${GLITCHTIP_DOMAIN:-http://localhost:8080}
-      - SERVER_ROLE=worker
-      - GLITCHTIP_MAX_EVENT_LIFE_DAYS=30
     depends_on:
       postgres:
         condition: service_healthy

@@ -34,6 +34,7 @@ All notable changes to this project will be documented in this file.
 
 ### Changed
 
+- The Sentry example pins GlitchTip 7.0.1 and drops the separate `glitchtip-worker` service, and the otel-hyperdx and Wagtail example stacks no longer reference a ClickHouse client image that does not exist.
 - Docker Compose stacks and example run commands bind demo services to localhost. On Linux, the Grafana and Wagtail examples bind the app to the Docker bridge address so Prometheus can scrape it.
 - `RequestContextFilter` adds request fields only to lines logged inside a request, and `request_complete` has no nested `extra` object (#321).
 - Internal: the Sentry scrubber's decode-cap exhaustion policy (redact when the bounded percent-decode is still changing) is now defined once in `scrub/decode.py` (`decode_or_none`, `scan_exhausted`) and shared by its callers. No behaviour change (part of #95).
