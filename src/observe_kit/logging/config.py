@@ -7,7 +7,7 @@ from datetime import datetime, timezone
 from typing import Any, Dict, Optional
 
 from ..conf import BODY_REDACTED, PII_SINK_LOGS
-from ..log_sanitize import redacted_record, sanitize_record
+from ..log_sanitize import redacted_record, safe_extra, sanitize_record
 from ..otel.config import _OTEL_LOG_HANDLER_ATTR
 from ..pii_rules import PiiConfig, PiiLevel, get_pii_config, set_pii_config
 from .filters import RequestContextFilter
@@ -163,4 +163,5 @@ def configure_logging(
 
 
 def log_request_complete(logger: logging.Logger, **fields: Any) -> None:
-    logger.info("request_complete", extra=fields)
+    """Log ``request_complete``; ``LogRecord`` names are renamed (``msg`` to ``field_msg``)."""
+    logger.info("request_complete", extra=safe_extra(fields))
