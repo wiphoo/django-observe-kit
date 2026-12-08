@@ -8,7 +8,6 @@ import collections
 import collections.abc
 import dataclasses
 import logging
-import time
 from enum import Enum
 from types import MappingProxyType
 from typing import Any
@@ -155,24 +154,61 @@ def test_dict_message_with_positional_args(outputs: Outputs, log: logging.Logger
     assert "'note': 'x'" in outputs.json_lines()[0]["message"]
 
 
-def _dense_cycle() -> Any:
-    nodes: list[dict[str, Any]] = [{"password": SECRET} for _ in range(10)]
+class _Reads:
+    """Counts the entries read from a test structure, by whatever code walks it."""
+
+    # Two records on two outputs, each cut off after 20 000 nodes, with some slack.
+    LIMIT = 100_000
+
+    def __init__(self) -> None:
+        self.count = 0
+
+    def of(self, entries: Any) -> Any:
+        for entry in entries:
+            self.count += 1
+            if self.count > self.LIMIT:
+                # Not an ``Exception``: the sanitizer's catch-all cannot swallow it.
+                pytest.fail(f"not cut off: over {self.LIMIT} entries read", pytrace=False)
+            yield entry
+
+
+class _CountedDict(dict):  # type: ignore[type-arg]
+    def __init__(self, reads: _Reads, **entries: Any) -> None:
+        super().__init__(**entries)
+        self.reads = reads
+
+    def items(self) -> Any:
+        return self.reads.of(super().items())
+
+
+class _CountedList(list):  # type: ignore[type-arg]
+    def __init__(self, reads: _Reads, items: list[Any]) -> None:
+        super().__init__(items)
+        self.reads = reads
+
+    def __iter__(self) -> Any:
+        return self.reads.of(super().__iter__())
+
+
+def _dense_cycle(reads: _Reads) -> Any:
+    nodes = [_CountedDict(reads, password=SECRET) for _ in range(10)]
     for node in nodes:
         for i, other in enumerate(nodes):
             node[str(i)] = other
     return nodes[0]
 
 
-def _shared_refs() -> Any:
-    node: Any = {"password": SECRET}
+def _shared_refs(reads: _Reads) -> Any:
+    node: Any = _CountedDict(reads, password=SECRET)
     for _ in range(20):
-        node = [node, node]
+        node = _CountedList(reads, [node, node])
     return node
 
 
 @pytest.mark.parametrize("build", [_dense_cycle, _shared_refs], ids=["dense-cycle", "shared-refs"])
 def test_exponential_structures_are_cut_off(outputs: Outputs, build: Any) -> None:
-    value = build()
+    reads = _Reads()
+    value = build(reads)
     # Handed to the library's handlers only: pytest's capture handlers ``repr`` the raw
     # arguments, which is exponential in itself for a dense cycle.
     handlers = [h for h in logging.getLogger().handlers if _is_library_handler(h)]
@@ -182,12 +218,12 @@ def test_exponential_structures_are_cut_off(outputs: Outputs, build: Any) -> Non
         logging.makeLogRecord({**fields, "msg": "data %s", "args": (value,), "d": value}),
         logging.makeLogRecord({**fields, "msg": value}),
     ]
-    started = time.process_time()
     for record in records:
         for handler in handlers:
             handler.handle(record)
-    # Unbounded, either structure takes over 10 s of CPU.
-    assert time.process_time() - started < 5.0
+    # Not a time limit, which coverage and a loaded machine stretch many times over.
+    # Unbounded, either structure is read millions of times.
+    assert 20_000 < reads.count <= _Reads.LIMIT
     outputs.assert_clean(SECRET)
 
 
