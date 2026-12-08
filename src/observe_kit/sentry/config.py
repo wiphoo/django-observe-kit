@@ -706,6 +706,27 @@ def _scrub_custom_url_header(name_lower: str, value: str, opts: _PiiOpts) -> str
     return scrubbed if scrubbed is not None else value
 
 
+def _each_text(scrub: Callable[[str], Any], value: Any) -> Any:
+    """Apply a header / env string rule to ``value``, or to every string inside it."""
+    if isinstance(value, str):
+        return scrub(value) if value else value
+    if isinstance(value, dict):
+        return {key: _each_text(scrub, item) for key, item in value.items()}
+    if isinstance(value, (list, tuple, set, frozenset)):
+        return [_each_text(scrub, item) for item in value]
+    return value
+
+
+def _inner_key_rules(value: Any, opts: _PiiOpts) -> Any:
+    """Key rules inside a header / env container; other values are returned unchanged.
+
+    The copy comes first: it bounds the depth for the passes that follow.
+    """
+    if not isinstance(value, (dict, list, tuple, set, frozenset)):
+        return value
+    return opts.body(_detached_json(value), True)
+
+
 def _set_pair_value(container: Any, index: int, value: Any) -> None:
     """Write ``value`` into the second slot of the ``[name, value]`` pair at ``container[index]``.
 
@@ -725,7 +746,7 @@ def _set_pair_value(container: Any, index: int, value: Any) -> None:
 
 
 def _scrub_url_values(obj: Any, opts: _PiiOpts) -> None:
-    """Apply ``_scrub_url_if_carries`` to string values in ``obj`` (dict/pair list), in place.
+    """Apply ``_scrub_url_if_carries`` to the values of ``obj`` (dict/pair list), in place.
 
     Custom *request headers* that carry URL-looking values (e.g. ``X-Next:
     /search?phone=…``) are not covered by the allowlist ``_scrub_url_headers``
@@ -744,19 +765,21 @@ def _scrub_url_values(obj: Any, opts: _PiiOpts) -> None:
     if isinstance(obj, dict):
         for key in list(obj):
             value = obj[key]
-            if isinstance(value, str) and value and isinstance(key, str):
+            if isinstance(key, str):
                 # CGI env keys (HTTP_REFERER → referer) must be normalised before
                 # the header-name check, otherwise an already-scrubbed URL header
                 # like ``HTTP_REFERER`` would be re-scrubbed (double-hash).
                 check_key = cgi_header_name(key) or str(key).lower()
                 if check_key not in _URL_HEADER_NAMES:
-                    obj[key] = _scrub_custom_url_header(check_key, value, opts)
+                    scrub = partial(_scrub_custom_url_header, check_key, opts=opts)
+                    obj[key] = _each_text(scrub, value)
     elif isinstance(obj, (list, tuple)):
         for i, item in enumerate(obj):
-            if isinstance(item, (list, tuple)) and len(item) == 2 and isinstance(item[1], str):
+            if isinstance(item, (list, tuple)) and len(item) == 2:
                 name = str(item[0]).lower()
                 if name not in _URL_HEADER_NAMES:
-                    _set_pair_value(obj, i, _scrub_custom_url_header(name, item[1], opts))
+                    scrub = partial(_scrub_custom_url_header, name, opts=opts)
+                    _set_pair_value(obj, i, _each_text(scrub, item[1]))
 
 
 def _rule_key(key: str) -> Optional[str]:
@@ -1625,9 +1648,7 @@ def _scrub_pair_list(pairs: List[Any], opts: _PiiOpts) -> List[Any]:
             # ``profile`` is a non-sensitive wrapper but ``phone`` is a mask rule
             # target. ``sanitize_mapping`` never recurses, so body-scrub the
             # value now; ``opts.body`` is idempotent when no rule matches.
-            if isinstance(value, (dict, list, tuple, set, frozenset)):
-                value = opts.body(value, True)
-            out.append([key, value])
+            out.append([key, _inner_key_rules(value, opts)])
         else:
             out.append(item)
     return out
@@ -1636,7 +1657,7 @@ def _scrub_pair_list(pairs: List[Any], opts: _PiiOpts) -> List[Any]:
 def _apply_env_rule(
     env: Dict[str, Any],
     key: str,
-    value: str,
+    value: Any,
     opts: _PiiOpts,
     on_no_match: Callable[[str, _PiiOpts], str],
 ) -> None:
@@ -1646,9 +1667,9 @@ def _apply_env_rule(
     elif rule == "mask":
         env[key] = _REDACTED
     elif rule == "hash":
-        env[key] = _hash_value(value, opts.hash_salt)
+        env[key] = _hash_value(str(value), opts.hash_salt)
     else:
-        env[key] = on_no_match(value, opts)
+        env[key] = _each_text(lambda text: on_no_match(text, opts), value)
 
 
 def _scrub_env(env: Dict[str, Any], opts: _PiiOpts) -> None:
@@ -1679,8 +1700,9 @@ def _scrub_env(env: Dict[str, Any], opts: _PiiOpts) -> None:
     """
     for key in list(env):
         value = env[key]
-        if not isinstance(value, str) or not value:
+        if value is None or value == "":
             continue
+        env[key] = value = _inner_key_rules(value, opts)
         if key == "QUERY_STRING":
             _apply_env_rule(env, key, value, opts, _scrub_query_string)
             continue
@@ -1730,23 +1752,24 @@ def _scrub_env(env: Dict[str, Any], opts: _PiiOpts) -> None:
             if lowered not in sanitized:  # operator-dropped key
                 del env[key]
             else:
-                env[key] = _scrub_custom_url_header(lowered, sanitized[lowered], opts)
+                scrub = partial(_scrub_custom_url_header, lowered, opts=opts)
+                env[key] = _each_text(scrub, sanitized[lowered])
             continue
         sanitized = opts.mapping({name: value})
         if name not in sanitized:  # dropped header (authorization, cookie, …)
             del env[key]
             continue
         new_value = sanitized[name]
-        if name in _URL_HEADER_NAMES and isinstance(new_value, str) and new_value:
-            new_value = _scrub_url_header_value(name, new_value, opts)
-        elif isinstance(new_value, str) and new_value:
+        if name in _URL_HEADER_NAMES:
+            scrub = partial(_scrub_url_header_value, name, opts=opts)
+        else:
             # A custom (non-allowlisted) header that carries a URL-looking value
             # (``HTTP_X_NEXT: /search?phone=…``) isn't covered by
             # ``_scrub_url_header_value`` (allowlist-only). Scrubbing it here —
             # during the single env pass — removes the separate
             # ``_scrub_url_values`` pass and its QUERY_STRING/URI pop-restore.
-            new_value = _scrub_custom_url_header(name, new_value, opts)
-        env[key] = new_value
+            scrub = partial(_scrub_custom_url_header, name, opts=opts)
+        env[key] = _each_text(scrub, new_value)
 
 
 def _scrub_url_header_value(name_lower: str, value: str, opts: _PiiOpts) -> str:
@@ -1779,19 +1802,18 @@ def _scrub_url_headers(headers: Any, opts: _PiiOpts) -> None:
         for key in headers:
             value = headers[key]
             name = str(key).lower()
-            if name in _URL_HEADER_NAMES and isinstance(value, str) and value:
-                headers[key] = _scrub_url_header_value(name, value, opts)
+            if name in _URL_HEADER_NAMES:
+                scrub = partial(_scrub_url_header_value, name, opts=opts)
+                headers[key] = _each_text(scrub, value)
     elif isinstance(headers, (list, tuple)):
         for i, pair in enumerate(headers):
             if (
                 isinstance(pair, (list, tuple))
                 and len(pair) == 2
                 and str(pair[0]).lower() in _URL_HEADER_NAMES
-                and isinstance(pair[1], str)
-                and pair[1]
             ):
-                name = str(pair[0]).lower()
-                _set_pair_value(headers, i, _scrub_url_header_value(name, pair[1], opts))
+                scrub = partial(_scrub_url_header_value, str(pair[0]).lower(), opts=opts)
+                _set_pair_value(headers, i, _each_text(scrub, pair[1]))
 
 
 def _scrub_generic_string_keys(
@@ -2604,7 +2626,10 @@ def _scrub_request(
     headers = request.get("headers")
     if isinstance(headers, dict):
         _apply_bytes_key_rules(headers, header_opts)
-        request["headers"] = header_opts.mapping(headers)
+        request["headers"] = {
+            key: _inner_key_rules(value, header_opts)
+            for key, value in header_opts.mapping(headers).items()
+        }
     elif isinstance(headers, (list, tuple)):
         request["headers"] = _scrub_pair_list(list(headers), header_opts)
     # Generic string keys (``method``, ``api_target``, ...): operator rules by name.
