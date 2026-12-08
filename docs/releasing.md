@@ -1,6 +1,6 @@
 # Release checklist
 
-[`publish.yml`](../.github/workflows/publish.yml) is the only way to publish to PyPI. It runs lint, type check and unit tests, extracts this version's release notes from `CHANGELOG.md` (failing if that section is missing or empty), builds, runs `twine check --strict` and smoke-tests the wheel in a clean venv. The uv, twine and setuptools versions are pinned (update them by hand in the workflow and [`build-constraints.txt`](../.github/build-constraints.txt)), and each upload job verifies the SHA-256 of the files recorded at build time. What happens next depends on how it was started:
+[`publish.yml`](../.github/workflows/publish.yml) is the only way to publish to PyPI. It runs lint, type check and unit tests, extracts this version's release notes from `CHANGELOG.md` (failing if that section is missing or empty), builds, runs `twine check --strict` and smoke-tests the wheel in a clean venv. The uv, twine and setuptools versions are pinned (update them by hand in the workflow and [`build-constraints.txt`](../.github/build-constraints.txt)), and each job that uploads or attaches the files (TestPyPI, PyPI and the GitHub Release) first verifies them against the SHA-256 recorded at build time. What happens next depends on how it was started:
 
 | Trigger | Uploads |
 | --- | --- |
