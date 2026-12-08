@@ -1,7 +1,7 @@
-"""Safety net for the single-walk scrubber refactor (#100).
+"""Regression tests for ``config.scrub_event``.
 
-Pins behaviour of ``config.scrub_event`` that the separate traversal passes own, so the
-refactor to one walk cannot silently change it.
+Pins the output for a range of event shapes, and how often each container is visited, so a
+change to the traversal passes cannot silently alter either.
 """
 
 from __future__ import annotations
@@ -633,19 +633,6 @@ def test_depth_200_event_scrubs_on_every_surface(surface: str) -> None:
     assert "alice@" not in repr(scrub(event, SENSITIVE))
 
 
-@pytest.mark.xfail(strict=True, reason="S1, after S4, removes the whole-event bytes pre-pass")
-def test_scrub_event_never_normalizes_the_whole_event(monkeypatch: pytest.MonkeyPatch) -> None:
-    event: Dict[str, Any] = {"message": b"alice@example.com"}
-    real = config._normalize_bytes_leaves
-
-    def spy(obj: Any) -> Any:
-        assert obj is not event
-        return real(obj)
-
-    monkeypatch.setattr(config, "_normalize_bytes_leaves", spy)
-    scrub(event, BASIC)
-
-
 # --- shapes _fused_reference owns today (S2) -----------------------------------------
 _REF_SHAPES: Dict[str, Dict[str, Any]] = {
     "tuple": {"extra": ("alice@example.com", b"alice@example.com", {"phone": "1"}, ("a@b.co",))},
@@ -729,32 +716,58 @@ def test_metadata_section_golden(variant: str) -> None:
     _cell(f"section:metadata:{variant}", scrub(event, level, hsh, mask))
 
 
-# --- end state (S4, then S1) ---------------------------------------------------------
-_EXEMPT = {"_redact_app_secrets", "_hold_fusable", "_hash_ip_fields", "trim_masked_names_in_place"}
+# --- section keys and value types ----------------------------------------------------
+_URL = "https://h/p?phone=0812345678"
+_SECTION_SHAPES: Dict[str, Dict[str, Any]] = {
+    "dict-description": {"spans": [{"description": {"url": _URL}}]},
+    "dict-transaction": {"transaction": {"url": _URL}},
+    "list-breadcrumbs": {"breadcrumbs": [{"phone": "0812345678", "category": "c"}]},
+    "other-case-names": {
+        "Request": {"data": _URL},
+        "Transaction": {"url": _URL},
+        "request": {"Headers": {"url": _URL}, "Data": _URL},
+        "spans": [{"Description": {"url": _URL}}],
+    },
+}
 
 
-def _not_walked_once(
-    monkeypatch: pytest.MonkeyPatch, level: PiiLevel, exempt: Set[str]
-) -> Dict[str, List[str]]:
-    _visits(monkeypatch, _ledger_event(), level)
-    by: Dict[str, Set[str]] = {}
-    for tag, name in _SEEN:
-        by.setdefault(tag, set()).add(name)
-    return {t: sorted(n - exempt) for t, n in by.items() if len(n - exempt) != 1}
+@pytest.mark.parametrize("variant", sorted(_VARIANTS))
+@pytest.mark.parametrize("shape", sorted(_SECTION_SHAPES))
+def test_section_keys_and_value_types_golden(shape: str, variant: str) -> None:
+    level, hsh, mask = _VARIANTS[variant]
+    out = scrub(copy.deepcopy(_SECTION_SHAPES[shape]), level, hsh, mask)
+    _cell(f"section-keys:{shape}:{variant}", out)
 
 
-@pytest.mark.xfail(strict=True, reason="S4 folds the value rules into the section dispatch")
+# --- bytes values and keys -----------------------------------------------------------
+_BYTES_SHAPES: Dict[str, Dict[str, Any]] = {
+    "scalars": {
+        "transaction": b"/s?phone=0812345678",
+        "server_name": _E,
+        "request": {"cookies": b"s=x", "fragment": b"e=a@b.co", "url": b"https://h/p?e=a@b.co"},
+        "spans": [{"op": b"db", "description": b"SELECT 1"}],
+    },
+    "user-ip": {"user": {b"ip_address": b"192.0.2.1"}},
+    "nested-repr-keys": {
+        "request": {
+            "headers": {"X-A": {"b'phone'": "0812345678"}},
+            "env": {"X": [{"b'phone'": "0812345678"}]},
+        },
+        "tags": {"t": {"b'phone'": "0812345678"}},
+    },
+    "unowned": {"foo": {b"url": b"/s?phone=0812345678", "l": [_E, (_E,), {b"phone": b"1"}]}},
+    "whole-value-rules": {
+        "request": {"data": {b"k": _E}, "query_string": [[b"k", _E]]},
+        "tags": {"t": {b"k": _E}},
+        "foo": {"url": [bytearray(b"x")]},
+    },
+    "no-clobber": {"request": {"headers": {"b'X-A'": "1", "X-A": "2"}}, "b'tags'": 1, "tags": {}},
+}
+
+
 @pytest.mark.parametrize("level", [BASIC, SENSITIVE], ids=["basic", "sensitive"])
-def test_one_walk_per_container_beside_bytes_pass(
-    monkeypatch: pytest.MonkeyPatch, level: PiiLevel
-) -> None:
-    exempt = _EXEMPT | {"_normalize_bytes_leaves"}
-    assert _not_walked_once(monkeypatch, level, exempt) == {}
-
-
-@pytest.mark.xfail(strict=True, reason="S4, then S1, leave one scrubbing walk per container")
-@pytest.mark.parametrize("level", [BASIC, SENSITIVE], ids=["basic", "sensitive"])
-def test_one_scrubbing_traversal_per_container(
-    monkeypatch: pytest.MonkeyPatch, level: PiiLevel
-) -> None:
-    assert _not_walked_once(monkeypatch, level, _EXEMPT) == {}
+@pytest.mark.parametrize("case", sorted(_BYTES_SHAPES))
+def test_bytes_shapes_golden(case: str, level: PiiLevel) -> None:
+    rules = frozenset({"data", "query_string", "url", "t"})
+    out = scrub(copy.deepcopy(_BYTES_SHAPES[case]), level, extra_hash=rules)
+    _cell(f"bytes-shapes:{case}:{level.name}", out)
