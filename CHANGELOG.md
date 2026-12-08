@@ -4,6 +4,12 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+## [0.4.1] - 2026-12-08
+
+### Fixed
+
+- Sentry events: handle pair lists the same way on both scrubbing paths.
+
 ## [0.4.0] - 2026-12-08
 
 ### Upgrade notes
