@@ -7,7 +7,7 @@ All notable changes to this project will be documented in this file.
 ### Upgrade notes
 
 - **Minimum Django is now 5.2.17 (`Django>=5.2.17`, was `>=5.2`).** Raise any pin or constraint that holds Django below that before upgrading. The requirement still admits 6.0 to 6.0.7 and 6.1.0: on those lines, use 6.0.8 or 6.1.1 or later.
-- **Minimum OpenTelemetry versions are now `opentelemetry-sdk>=1.44.0` (was `>=1.38.0`) and `opentelemetry-instrumentation-logging>=0.65b0` (was `>=0.61b0`).** The exporter minimum stays `opentelemetry-exporter-otlp>=1.44.0`, which already required SDK 1.44, so the old minimums could not be installed together. Raise any pin on the SDK, the API or other `opentelemetry-*` packages to the matching release before upgrading.
+- **Minimum OpenTelemetry versions are now `opentelemetry-sdk>=1.45.2` (was `>=1.38.0`), `opentelemetry-exporter-otlp>=1.45.2` (was `>=1.44.0`) and `opentelemetry-instrumentation-logging>=0.66b2` (was `>=0.61b0`).** `opentelemetry-api` follows the SDK at 1.45.2. Raise any pin on these or other `opentelemetry-*` packages to the matching release before upgrading.
 
 ## [0.4.0] - 2026-12-08
 

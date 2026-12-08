@@ -49,11 +49,11 @@ dependencies = [
     "prometheus-client>=0.26.0",
     # Each exporter release requires the SDK of the same minor, and the instrumentation
     # release below is the one paired with it: raise the three together.
-    "opentelemetry-sdk>=1.44.0",
-    "opentelemetry-exporter-otlp>=1.44.0",
+    "opentelemetry-sdk>=1.45.2",
+    "opentelemetry-exporter-otlp>=1.45.2",
     # SDK 1.46 removed LoggingHandler; this ships its replacement.
     # Only used with SDK >= 1.46, but a marker cannot depend on another package's version.
-    "opentelemetry-instrumentation-logging>=0.65b0",
+    "opentelemetry-instrumentation-logging>=0.66b2",
     # python-json-logger 3.x is the maintained line; 4.x is the current major.
     "python-json-logger>=3.0",
     # Capped below 3: sentry-sdk 3.x rejects init_sentry()'s
