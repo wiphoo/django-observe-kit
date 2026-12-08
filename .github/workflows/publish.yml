@@ -205,7 +205,7 @@ jobs:
 
   github-release:
     name: GitHub Release
-    needs: [publish]
+    needs: [build, publish]  # build: for its dist checksums
     if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
     runs-on: ubuntu-latest
     permissions:
@@ -216,6 +216,11 @@ jobs:
         with:
           name: pypi-dist
           path: dist
+
+      - name: Verify dist checksums
+        env:
+          DIST_SHA256: ${{ needs.build.outputs.dist-sha256 }}
+        run: diff <(printf '%s\n' "$DIST_SHA256") <(cd dist && sha256sum -- *)
 
       - name: Download release notes
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333  # v8.0.2
