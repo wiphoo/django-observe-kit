@@ -22,6 +22,7 @@ All notable changes to this project will be documented in this file.
 ### Fixed
 
 - `log_request_complete` and `get_log_extra` no longer lead to a `KeyError` for field names that `LogRecord` reserves (`message`, `msg`, `name`, `args`, ...): the field is logged as `field_message` and so on, with the same PII rules.
+- The Sentry scrubber applies the header and env field rules to list, tuple and dict values in `request.headers` and `request.env`, item by item.
 - Audit rows, metrics and log events from `observe_kit.wagtail_integration` now cover Wagtail's bulk publish, unpublish and delete actions, and the descendants of single-page unpublish and delete, with one row per affected page. This includes pages scheduled by a bulk publish, and aliases that are unpublished along with their source page (recorded as `unpublish`).
 - The audit log admin is read-only: it no longer offers adding rows.
 - A host name with a trailing dot (`example.com.`) gives the same tenant ID as without it.
