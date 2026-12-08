@@ -107,6 +107,7 @@ Each JSON log line carries every request field once, at the top level. `RequestC
 - **Other lines** (startup, workers, management commands) carry none of them, except `trace_id` and `span_id` when a trace is active.
 - `request_complete` adds `event` and `status`, and `status` is the response status code. A field you pass in `extra` is never replaced by the context, and a `None` you pass is kept.
 - `get_log_extra(event, **fields)` returns only `event` and your fields. There is no nested `extra` object.
+- A field name that `logging` reserves (`message`, `asctime`, `msg`, `name`, `args` and the other `LogRecord` attributes) is logged with a `field_` prefix (`field_message`) by `get_log_extra` and `log_request_complete`; the prefix repeats if you also pass that name. PII field rules for the original name still apply. A plain `logger.info(..., extra=...)` call still raises `KeyError`.
 
 ```json
 {"message": "request_complete", "event": "request_complete", "status": 200, "method": "GET", "path": "/", "route": "home", "tenant_id": null, "user_id": null, "trace_id": "...", "span_id": "...", "duration_ms": 4.2, "db_queries": 3, "db_time_ms": 1.1, "level": "INFO", "logger": "observe_kit.request", "ts": "2026-12-06T10:00:00.000Z"}
