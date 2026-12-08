@@ -471,6 +471,7 @@ def sanitize_body(
     redact_keys: FrozenSet[str] = frozenset(),
     key_alias: Optional[Callable[[str], Optional[str]]] = None,
     databag: bool = False,
+    is_slot: Optional[Callable[[Any], bool]] = None,
 ) -> Any:
     """Recursively sanitize a parsed body structure according to PII rules.
 
@@ -492,12 +493,24 @@ def sanitize_body(
     A list of ``[key, value]`` pairs gets name/value (databag) rules only when it is the
     value under a key in :data:`DATABAG_KEYS`, or when the caller says the top-level
     ``body`` itself is such a slot (``databag=True``). Anywhere else it is a positional
-    array and keeps its shape.
+    array and keeps its shape. ``is_slot`` replaces that key test for a caller with
+    more such keys.
     """
     if level == PiiLevel.NONE:
         return body
     drop, mask, hsh = effective_sets(extra_drop, extra_mask, extra_hash)
-    return _sanitize_node(body, level, drop, mask, hsh, hash_salt, redact_keys, key_alias, databag)
+    return _sanitize_node(
+        body,
+        level,
+        drop,
+        mask,
+        hsh,
+        hash_salt,
+        redact_keys,
+        key_alias,
+        databag,
+        is_slot or is_databag_key,
+    )
 
 
 # Keys whose list-of-pairs value is a name/value databag (form data, headers, ...).
@@ -540,10 +553,13 @@ def _sanitize_node(
     hash_salt: str,
     redact: FrozenSet[str],
     key_alias: Optional[Callable[[str], Optional[str]]],
-    databag: bool = False,
+    databag: bool,
+    is_slot: Callable[[Any], bool],
 ) -> Any:
     def _child(item: Any, slot: bool = False) -> Any:
-        return _sanitize_node(item, level, drop, mask, hsh, hash_salt, redact, key_alias, slot)
+        return _sanitize_node(
+            item, level, drop, mask, hsh, hash_salt, redact, key_alias, slot, is_slot
+        )
 
     def _entry(key: Any, value: Any) -> Tuple[bool, Any]:
         names = {str(key).lower()}
@@ -558,7 +574,7 @@ def _sanitize_node(
             return True, _hash_value(str(value), hash_salt)
         if names & redact and value not in ("", None):
             return True, BODY_REDACTED
-        return True, _child(value, databag or is_databag_key(key))
+        return True, _child(value, databag or is_slot(key))
 
     if isinstance(node, dict):
         result: dict[str, Any] = {}

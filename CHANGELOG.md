@@ -4,6 +4,10 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+### Fixed
+
+- Sentry events: handle pair lists the same way on both scrubbing paths.
+
 ### Upgrade notes
 
 - **Minimum Django is now 5.2.17 (`Django>=5.2.17`, was `>=5.2`).** Raise any pin or constraint that holds Django below that before upgrading. The requirement still admits 6.0 to 6.0.7 and 6.1.0: on those lines, use 6.0.8 or 6.1.1 or later.

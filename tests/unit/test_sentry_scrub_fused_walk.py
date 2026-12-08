@@ -3,8 +3,9 @@
 from __future__ import annotations
 
 import copy
-from typing import Any, FrozenSet, Optional
+from typing import Any, Callable, Dict, FrozenSet, Optional
 
+import pytest
 from hypothesis import HealthCheck, given, settings
 from hypothesis import strategies as st
 
@@ -99,3 +100,36 @@ def test_fused_walk_does_not_mutate_aliased_children_twice() -> None:
     opts, _, content = config._build_opts(PiiLevel.SENSITIVE, "salt", None, None, None)
     out = config._fused_walk({"a": shared, "b": shared}, content, opts)
     assert out["a"] == out["b"]
+
+
+_PLACES: Dict[str, Callable[[Any, Dict[Any, Any]], Dict[Any, Any]]] = {
+    "extra": lambda data, mark: {**mark, "extra": data},
+    "contexts": lambda data, mark: {**mark, "contexts": {"c": data}},
+    "user": lambda data, mark: {**mark, "user": data},
+    "breadcrumbs": lambda data, mark: {"breadcrumbs": {"values": [{**mark, "data": data}]}},
+    "spans": lambda data, mark: {"spans": [{**mark, "data": data}]},
+    "frames": lambda data, mark: {
+        "exception": {"values": [{"stacktrace": {"frames": [{**mark, "vars": data}]}}]}
+    },
+}
+
+
+def _without_marker(node: Any) -> Any:
+    if isinstance(node, dict):
+        return {k: _without_marker(v) for k, v in node.items() if k != "marker"}
+    return [_without_marker(v) for v in node] if isinstance(node, list) else node
+
+
+@pytest.mark.parametrize("pairs", [list, tuple])
+@pytest.mark.parametrize("place", sorted(_PLACES))
+def test_pair_list_is_handled_the_same_on_both_paths(
+    place: str, pairs: Callable[[Any], Any]
+) -> None:
+    def run(mark: Dict[Any, Any]) -> Any:
+        data = {"a": {"Tags": pairs([["phone", "0812345678"], ["k", "v"]])}}
+        event = _PLACES[place](data, mark)
+        return _without_marker(config.scrub_event(event, level=PiiLevel.BASIC))
+
+    other = run({b"marker": 1})
+    assert other == run({})
+    assert "0812345678" not in repr(other)
