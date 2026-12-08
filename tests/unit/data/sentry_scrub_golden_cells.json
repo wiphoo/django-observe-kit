@@ -137,6 +137,169 @@
    "phone": "08***"
   }
  },
+ "bytes-shapes:nested-repr-keys:BASIC": {
+  "request": {
+   "env": {
+    "X": [
+     {
+      "phone": "08***"
+     }
+    ]
+   },
+   "headers": {
+    "X-A": {
+     "phone": "08***"
+    }
+   }
+  },
+  "tags": {
+   "t": {
+    "phone": "0812345678"
+   }
+  }
+ },
+ "bytes-shapes:nested-repr-keys:SENSITIVE": {
+  "request": {
+   "env": {
+    "X": [
+     {
+      "phone": "08***"
+     }
+    ]
+   },
+   "headers": {
+    "X-A": {
+     "phone": "08***"
+    }
+   }
+  },
+  "tags": {
+   "t": "2d30be88f84ec9f3132cfae7b6ff2b6d0d9cd79f7f55d8c0e6e09b8018f5334b"
+  }
+ },
+ "bytes-shapes:no-clobber:BASIC": {
+  "b'tags'": 1,
+  "request": {
+   "headers": {
+    "X-A": "2",
+    "b'X-A'": "1"
+   }
+  },
+  "tags": {}
+ },
+ "bytes-shapes:no-clobber:SENSITIVE": {
+  "b'tags'": 1,
+  "request": {
+   "headers": {
+    "X-A": "2",
+    "b'X-A'": "1"
+   }
+  },
+  "tags": {}
+ },
+ "bytes-shapes:scalars:BASIC": {
+  "request": {
+   "cookies": "[Filtered]",
+   "fragment": "[Filtered]",
+   "url": "https://h/p?e=a%2A%2A%2A%40b.co"
+  },
+  "server_name": "a***@example.com",
+  "spans": [
+   {
+    "description": "[Filtered]",
+    "op": "db"
+   }
+  ],
+  "transaction": "/s?phone=08%2A%2A%2A"
+ },
+ "bytes-shapes:scalars:SENSITIVE": {
+  "request": {
+   "cookies": "[Filtered]",
+   "fragment": "[Filtered]",
+   "url": "b4930a4cdbcbf0d9324c24075e23265dcd10b9a42e4c0ac875354c310abc87bd"
+  },
+  "server_name": "a***@example.com",
+  "spans": [
+   {
+    "description": "[Filtered]",
+    "op": "db"
+   }
+  ],
+  "transaction": "/s?phone=08%2A%2A%2A"
+ },
+ "bytes-shapes:unowned:BASIC": {
+  "foo": {
+   "l": [
+    "a***@example.com",
+    [
+     "a***@example.com"
+    ],
+    {
+     "phone": "1"
+    }
+   ],
+   "url": "/s?phone=08%2A%2A%2A"
+  }
+ },
+ "bytes-shapes:unowned:SENSITIVE": {
+  "foo": {
+   "l": [
+    "a***@example.com",
+    [
+     "a***@example.com"
+    ],
+    {
+     "phone": "1"
+    }
+   ],
+   "url": "f36a827cf9eec0d5b4f92cefae11f6a5890bbe715c3e38a33f66ede9ab9c9d05"
+  }
+ },
+ "bytes-shapes:user-ip:BASIC": {
+  "user": {
+   "ip_address": "192.0.2.1"
+  }
+ },
+ "bytes-shapes:user-ip:SENSITIVE": {
+  "user": {
+   "ip_address": "0c6fccd1f6f214510508fb9f056864a2115dd4653542cb62906ff08344e4566f"
+  }
+ },
+ "bytes-shapes:whole-value-rules:BASIC": {
+  "foo": {
+   "url": [
+    "x"
+   ]
+  },
+  "request": {
+   "data": {
+    "k": "a***@example.com"
+   },
+   "query_string": [
+    [
+     "k",
+     "a***@example.com"
+    ]
+   ]
+  },
+  "tags": {
+   "t": {
+    "k": "a***@example.com"
+   }
+  }
+ },
+ "bytes-shapes:whole-value-rules:SENSITIVE": {
+  "foo": {
+   "url": "a0d381d11adc629ac3337754645ecc392e24afee126f70a049c1f90aa2cf926c"
+  },
+  "request": {
+   "data": "546de48afcbc23b77315195918849c7551f7d39c7dc089fbf7d86db14e93f33a",
+   "query_string": "e1f4a9015addfa1721f2806b809c10c08751afd831e293e4c0becf5b06830a82"
+  },
+  "tags": {
+   "t": "546de48afcbc23b77315195918849c7551f7d39c7dc089fbf7d86db14e93f33a"
+  }
+ },
  "bytes:contexts:BASIC": {
   "contexts": {
    "c": {
@@ -1084,6 +1247,135 @@
   "user": {
    "n": "/u/j***@example.com"
   }
+ },
+ "section-keys:dict-description:basic": {
+  "spans": [
+   {
+    "description": {
+     "url": "https://h/p?phone=0812345678"
+    }
+   }
+  ]
+ },
+ "section-keys:dict-description:sensitive": {
+  "spans": [
+   {
+    "description": {
+     "url": "https://h/p?phone=0812345678"
+    }
+   }
+  ]
+ },
+ "section-keys:dict-description:sensitive-ops": {
+  "spans": [
+   {
+    "description": {
+     "url": "https://h/p?phone=0812345678"
+    }
+   }
+  ]
+ },
+ "section-keys:dict-transaction:basic": {
+  "transaction": {
+   "url": "https://h/p?phone=08%2A%2A%2A"
+  }
+ },
+ "section-keys:dict-transaction:sensitive": {
+  "transaction": {
+   "url": "https://h/p?phone=08%2A%2A%2A"
+  }
+ },
+ "section-keys:dict-transaction:sensitive-ops": {
+  "transaction": {
+   "url": "https://h/p?phone=08%2A%2A%2A"
+  }
+ },
+ "section-keys:list-breadcrumbs:basic": {
+  "breadcrumbs": [
+   {
+    "category": "c",
+    "phone": "08***"
+   }
+  ]
+ },
+ "section-keys:list-breadcrumbs:sensitive": {
+  "breadcrumbs": [
+   {
+    "category": "c",
+    "phone": "08***"
+   }
+  ]
+ },
+ "section-keys:list-breadcrumbs:sensitive-ops": {
+  "breadcrumbs": [
+   {
+    "category": "c",
+    "phone": "08***"
+   }
+  ]
+ },
+ "section-keys:other-case-names:basic": {
+  "Request": {
+   "data": "https://h/p?phone=08%2A%2A%2A"
+  },
+  "Transaction": {
+   "url": "https://h/p?phone=08%2A%2A%2A"
+  },
+  "request": {
+   "Data": "https://h/p?phone=08%2A%2A%2A",
+   "Headers": {
+    "url": "https://h/p?phone=08%2A%2A%2A"
+   }
+  },
+  "spans": [
+   {
+    "Description": {
+     "url": "https://h/p?phone=08%2A%2A%2A"
+    }
+   }
+  ]
+ },
+ "section-keys:other-case-names:sensitive": {
+  "Request": {
+   "data": "https://h/p?phone=08%2A%2A%2A"
+  },
+  "Transaction": {
+   "url": "https://h/p?phone=08%2A%2A%2A"
+  },
+  "request": {
+   "Data": "https://h/p?phone=08%2A%2A%2A",
+   "Headers": {
+    "url": "https://h/p?phone=08%2A%2A%2A"
+   }
+  },
+  "spans": [
+   {
+    "Description": {
+     "url": "https://h/p?phone=08%2A%2A%2A"
+    }
+   }
+  ]
+ },
+ "section-keys:other-case-names:sensitive-ops": {
+  "Request": {
+   "data": "https://h/p?phone=08%2A%2A%2A"
+  },
+  "Transaction": {
+   "url": "https://h/p?phone=08%2A%2A%2A"
+  },
+  "request": {
+   "Data": "https://h/p?phone=08%2A%2A%2A",
+   "Headers": {
+    "url": "https://h/p?phone=08%2A%2A%2A"
+   }
+  },
+  "spans": [
+   {
+    "Description": {
+     "url": "https://h/p?phone=08%2A%2A%2A"
+    }
+   }
+  ]
  },
  "section:cookies-dict:basic": {
   "request": {
