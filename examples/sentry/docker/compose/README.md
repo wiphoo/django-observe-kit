@@ -6,8 +6,7 @@ This stack provides a local Sentry-compatible backend for the Sentry example.
 
 - `postgres`: GlitchTip database
 - `redis`: task queue and cache
-- `glitchtip-web`: the local GlitchTip UI and ingest API
-- `glitchtip-worker`: background jobs
+- `glitchtip-web`: the local GlitchTip UI, ingest API and background jobs (one process since GlitchTip 7)
 
 ## Start
 
@@ -15,6 +14,8 @@ This stack provides a local Sentry-compatible backend for the Sentry example.
 cp docker/compose/.env.example docker/compose/.env
 docker compose -f docker/compose/integration.yml --env-file docker/compose/.env up -d
 ```
+
+If you started an earlier version of this stack, add `--remove-orphans` once to remove the old `glitchtip-worker` container.
 
 ## First-Time Setup
 

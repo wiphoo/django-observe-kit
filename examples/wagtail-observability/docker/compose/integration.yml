@@ -25,7 +25,7 @@ services:
     restart: unless-stopped
 
   init-clickhouse:
-    image: clickhouse/clickhouse-client:24.3
+    image: clickhouse/clickhouse-server:24.3
     container_name: example-wagtail-init-clickhouse
     volumes:
       - ./scripts/create_clickhouse_tables.sql:/create_tables.sql:ro
