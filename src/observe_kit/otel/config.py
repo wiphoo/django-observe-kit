@@ -31,7 +31,7 @@ from .sanitize import scrub_span_value
 
 # SDK 1.46.0 stabilised the logs SDK as ``opentelemetry.sdk.logs``, deprecated
 # ``opentelemetry.sdk._logs`` and deleted ``LoggingHandler`` (use the one in
-# ``opentelemetry-instrumentation-logging``). SDK 1.38 to 1.45 only has the old
+# ``opentelemetry-instrumentation-logging``). SDK 1.44 to 1.45 only has the old
 # layout, with the handler in the SDK. Try the new one first.
 _BODY_TYPES = (type(None), bool, bytes, int, float, str, Sequence, Mapping)
 _LOG_HANDLER_KWARGS: Dict[str, Any]
