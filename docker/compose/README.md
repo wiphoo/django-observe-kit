@@ -10,9 +10,11 @@ docker/compose/
 ├── README.md                    # This file
 ├── .env.example                 # Environment variables template
 ├── configs/                     # Service configuration files
+│   ├── clickhouse-users.xml    # ClickHouse default user password
 │   ├── otel-collector.yaml     # OTEL Collector configuration
 │   └── prometheus.yml           # Prometheus configuration
 └── scripts/                     # Initialization and utility scripts
+    ├── create_clickhouse_tables.sql  # OpenTelemetry tables in ClickHouse
     └── init_hyperdx.py          # Python script for HyperDX setup (MongoDB + user creation)
 ```
 
@@ -41,6 +43,7 @@ docker/compose/
 
 ### Utility Services
 
+- **init-clickhouse**: One-time script that creates the OpenTelemetry tables
 - **init-hyperdx**: One-time initialization script that creates default admin user and team
 - **healthcheck**: Displays service URLs and status when all services are ready
 - **clickhouse-client**: Interactive ClickHouse client (dev profile only)
@@ -58,11 +61,16 @@ This will:
 - Start all services
 - Wait for services to be healthy
 - Initialize HyperDX with default admin user
-- Display service URLs and login credentials
 
 ### 2. Access Services
 
-After startup, you'll see output like:
+The `healthcheck` service logs the service URLs:
+
+```bash
+docker compose -f docker/compose/integration.yml logs healthcheck
+```
+
+Its output looks like:
 
 ```
 ✅ All services are healthy!
@@ -99,7 +107,7 @@ This stack uses a **shifted port strategy** to minimize conflicts with other ser
 - **OTEL Collector ports remain standard**: `4317` (gRPC) and `4318` (HTTP) - less likely to conflict
 - **Other services use standard ports**: `8080` (HyperDX), `9090` (Prometheus), `27017` (MongoDB)
 
-All ports can be customized via environment variables. See `.env.example` for details.
+All ports can be customized via environment variables; `.env.example` lists them. `make integration-up` exports its own port defaults, which override `.env`, so set a port in the shell: `OBSERVE_KIT_INTEGRATION_HYPERDX_PORT=18080 make integration-up`.
 
 ### Why Shifted Ports?
 
@@ -155,7 +163,8 @@ The ClickHouse datasource is automatically configured via `DEFAULT_CONNECTIONS` 
 Access ClickHouse interactively:
 
 ```bash
-docker compose -f docker/compose/integration.yml --profile dev run --rm clickhouse-client
+docker compose -f docker/compose/integration.yml --profile dev run --rm \
+  --entrypoint clickhouse-client clickhouse-client --host ch-server --password clickhouse
 ```
 
 ### View Logs
@@ -184,7 +193,7 @@ If you get port conflicts, check which ports are in use:
 make integration-check-ports
 ```
 
-Then update `.env` with different port numbers.
+Then set different port numbers in the shell, as shown under [Port Strategy](#port-strategy).
 
 ### Services Not Starting
 

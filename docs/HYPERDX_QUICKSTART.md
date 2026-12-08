@@ -4,7 +4,7 @@ Get traces **and** logs from your Django app flowing into HyperDX in about 5 min
 
 ## What you get
 
-- Every HTTP request produces a **trace** in HyperDX's Trace view (span name, duration, status, DB queries)
+- Every HTTP request produces a **trace** in HyperDX's Trace view (span name, duration, status)
 - Every Python log call produces a **log record** correlated to that trace by `trace_id`
 - Both land in ClickHouse via the OTEL Collector; HyperDX reads them from there
 
@@ -24,10 +24,9 @@ cd django-observe-kit
 make integration-up
 ```
 
-When all services are healthy you'll see:
+When `make` prints `✅ Integration stack is up!`, the services are at:
 
 ```
-✅ All services are ready!
   - OTEL Collector HTTP: http://localhost:4318
   - HyperDX:            http://localhost:8080   (admin@example.com / Admin123!@#$)
   - Prometheus:         http://localhost:9090
@@ -160,7 +159,7 @@ OBSERVE_KIT = {
 
 **No data in HyperDX?**
 1. Check the OTEL Collector is receiving: `curl http://localhost:13133` (health endpoint)
-2. Check ClickHouse tables exist: `curl http://localhost:28123/?query=SHOW+TABLES+IN+default`
+2. Check ClickHouse tables exist: `curl -u default:clickhouse "http://localhost:28123/?query=SHOW+TABLES+IN+default"`
 3. Check `init_tracing()` was called (either via `OBSERVE_KIT.SERVICE_NAME` or manually)
 4. Wait ~10 seconds — the collector batches spans before flushing to ClickHouse
 

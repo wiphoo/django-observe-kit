@@ -33,7 +33,7 @@ A pending publisher does not reserve the name; the first upload claims it. If ei
 
 ## Tags
 
-- Release tags are `vX.Y.Z`, matching the project version, on the reviewed commit on `main`.
+- Release tags are `vX.Y.Z`, matching the project version, on the reviewed commit on `main`. A patch release for an older line is instead tagged on its `release/X.Y.x` branch; copy its `CHANGELOG.md` section to `main` afterwards.
 - They are annotated; sign them if you have a signing key set up (`git tag -s` instead of `git tag -a`, then check with `git tag -v`).
 - Once a version has been published, never move, delete or reuse its tag.
 - Any pushed `v*.*.*` tag starts the publish workflow, so never push one to try something out.
