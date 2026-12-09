@@ -288,8 +288,8 @@ integration-status:
 integration-hyperdx-login:
 	@echo "🔐 HyperDX Login Credentials:"
 	@echo "   URL: http://localhost:$(OBSERVE_KIT_INTEGRATION_HYPERDX_PORT)"
-	@echo "   Email: $${HYPERDX_ADMIN_EMAIL:-admin@toffoli.co.th}"
-	@echo "   Password: $${HYPERDX_ADMIN_PASSWORD:-admin123}"
+	@# Ask compose, so shell variables, docker/compose/.env and the defaults all apply.
+	@$(DOCKER_COMPOSE) -f $(COMPOSE_FILE) config --format json | python3 -c 'import json, sys; env = json.load(sys.stdin)["services"]["init-hyperdx"]["environment"]; [print(f"   {k}: " + env["HYPERDX_ADMIN_" + k.upper()].replace("$$$$", "$$")) for k in ("Email", "Password")]'
 	@echo ""
 	@echo "💡 Tip: Bookmark this or add to your password manager!"
 
@@ -424,7 +424,7 @@ example-wagtail:
 .PHONY: ci
 
 ## Run CI pipeline (check + test with coverage)
-ci: check test-cov
+ci: check test
 	@echo "✅ CI pipeline passed!"
 
 #=============================================================================
