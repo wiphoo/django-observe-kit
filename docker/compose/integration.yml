@@ -348,21 +348,6 @@ services:
     networks:
       - observe_kit-network
 
-  # ClickHouse client for debugging (dev profile only)
-  clickhouse-client:
-    image: clickhouse/clickhouse-client:latest
-    container_name: observe_kit-clickhouse-client
-    profiles: ["dev"]
-    command: ["clickhouse-client", "--host", "ch-server"]
-    depends_on:
-      clickhouse:
-        condition: service_healthy
-    labels:
-      - "observe-kit.service=utility"
-      - "observe-kit.purpose=debugging"
-    networks:
-      - observe_kit-network
-
 
 volumes:
   prometheus-data:

@@ -46,7 +46,6 @@ docker/compose/
 - **init-clickhouse**: One-time script that creates the OpenTelemetry tables
 - **init-hyperdx**: One-time initialization script that creates default admin user and team
 - **healthcheck**: Displays service URLs and status when all services are ready
-- **clickhouse-client**: Interactive ClickHouse client (dev profile only)
 
 ## Quick Start
 
@@ -163,8 +162,7 @@ The ClickHouse datasource is automatically configured via `DEFAULT_CONNECTIONS` 
 Access ClickHouse interactively:
 
 ```bash
-docker compose -f docker/compose/integration.yml --profile dev run --rm \
-  --entrypoint clickhouse-client clickhouse-client --host ch-server --password clickhouse
+docker compose -f docker/compose/integration.yml exec clickhouse clickhouse-client
 ```
 
 ### View Logs
