@@ -54,7 +54,7 @@ def _rewrite(key: str, value: Any) -> Any:
             return scrub_sql(value.decode("utf-8", "replace"))
         # str() of any other object can quote the SQL in a way scrub_sql keeps.
         return scrub_sql(value) if isinstance(value, str) else DROP
-    if key == "db.statement.parameters":
+    if key == "db.statement.parameters" or key.startswith("db.query.parameter."):
         return DROP
     return value
 
@@ -67,14 +67,15 @@ def init_postgres(tracer_provider: Optional[TracerProvider] = None) -> None:
     first database connection is opened. Instrumentation set up earlier for these
     drivers is replaced. With ``tracer_provider=None`` the global provider is used.
 
-    Raises ``ConfigurationError`` if the extra or both drivers are missing.
+    Raises ``ConfigurationError`` if the extra or both drivers are missing, or if the
+    installed instrumentation version is not supported.
     """
     global _initialized
     if _initialized:
         return
 
     provider = SafeTracerProvider(tracer_provider, _rewrite)
-    found = False
+    instrumentors = []
     for driver, class_name in _INSTRUMENTORS:
         try:
             importlib.import_module(driver)
@@ -86,15 +87,21 @@ def init_postgres(tracer_provider: Optional[TracerProvider] = None) -> None:
             raise ConfigurationError(
                 f"Cannot import the {driver} instrumentation. {_INSTALL_HINT}"
             ) from error
-        instrumentor = getattr(module, class_name)()
+        # Before any instrument() call, so that a failure here leaves no driver traced.
+        try:
+            _limit_operation_name(module.CursorTracer)
+        except (AttributeError, KeyError) as error:
+            raise ConfigurationError(
+                f"This version of opentelemetry-instrumentation-{driver} is not supported."
+            ) from error
+        instrumentors.append(getattr(module, class_name)())
+
+    if not instrumentors:
+        raise ConfigurationError(f"No PostgreSQL driver found. {_INSTALL_HINT}")
+    for instrumentor in instrumentors:
         if instrumentor.is_instrumented_by_opentelemetry:
             instrumentor.uninstrument()
         instrumentor.instrument(tracer_provider=provider)
-        _limit_operation_name(module.CursorTracer)
-        found = True
-
-    if not found:
-        raise ConfigurationError(f"No PostgreSQL driver found. {_INSTALL_HINT}")
     _initialized = True
 
 

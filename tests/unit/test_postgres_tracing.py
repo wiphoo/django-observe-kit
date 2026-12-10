@@ -89,6 +89,7 @@ class _Composable:
         ("db.statement", b"SELECT 'jane@x.com'", "SELECT ?"),
         ("db.statement", _Composable(), DROP),
         ("db.statement.parameters", "('jane@x.com',)", DROP),
+        ("db.query.parameter.0", "jane@x.com", DROP),
         ("db.system", "postgresql", "postgresql"),
         ("span.name", "SELECT", "SELECT"),
         ("span.name", "'jane@x.com'", "postgresql"),
@@ -173,6 +174,21 @@ def test_missing_instrumentor_raises(monkeypatch: pytest.MonkeyPatch) -> None:
         init_postgres()
 
 
+@pytest.mark.parametrize("tracer_class", [type("CursorTracer", (dbapi.CursorTracer,), {}), None])
+def test_unsupported_instrumentation_raises_before_instrumenting(
+    monkeypatch: pytest.MonkeyPatch, tracer_class: Any
+) -> None:
+    calls = _install(monkeypatch, ("psycopg", "psycopg2"))
+    module = sys.modules["opentelemetry.instrumentation.psycopg2"]
+    if tracer_class is None:
+        monkeypatch.delattr(module, "CursorTracer")
+    else:
+        monkeypatch.setattr(module, "CursorTracer", tracer_class)
+    with pytest.raises(ConfigurationError, match="psycopg2 is not supported"):
+        init_postgres()
+    assert calls == []
+
+
 def _stub(monkeypatch: pytest.MonkeyPatch, name: str, *classes: str) -> None:
     module = ModuleType(name)
     for class_name in classes:
@@ -231,7 +247,7 @@ def test_metrics_hide_values(
     mode: str,
     sql: str,
 ) -> None:
-    monkeypatch.setattr(dbapi, "_report_new", lambda mode: True)
+    monkeypatch.setattr(dbapi, "_report_new", lambda mode: True, raising=False)
     init_postgres()
     cursor = sqlite3.connect(":memory:").cursor()
     _, metrics = _execute(real_instrumentors[driver], mode, cursor.execute, sql)
@@ -248,7 +264,7 @@ def test_query_without_words_reaches_the_driver(
     mode: str,
     sql: str,
 ) -> None:
-    monkeypatch.setattr(dbapi, "_report_new", lambda mode: True)
+    monkeypatch.setattr(dbapi, "_report_new", lambda mode: True, raising=False)
     init_postgres()
 
     def query_method(statement: str) -> None:
