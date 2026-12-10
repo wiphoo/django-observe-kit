@@ -63,6 +63,11 @@ dependencies = [
 
 [project.optional-dependencies]
 wagtail = ["wagtail>=7.4.3"]
+# The database driver itself is the application's own dependency.
+postgres = [
+    "opentelemetry-instrumentation-psycopg>=0.66b2",
+    "opentelemetry-instrumentation-psycopg2>=0.66b2",
+]
 
 [project.urls]
 Homepage = "https://github.com/wiphoo/django-observe-kit"
@@ -119,6 +124,8 @@ dev = [
     "mypy>=2.3.0",
     "hypothesis>=6.165.3",
     "wagtail>=7.4.3",
+    "opentelemetry-instrumentation-psycopg>=0.66b2",
+    "opentelemetry-instrumentation-psycopg2>=0.66b2",
 ]
 
 [tool.mypy]
