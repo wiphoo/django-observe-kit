@@ -5,11 +5,13 @@ import re
 _MAX_LENGTH = 2000
 
 # Order matters: identifiers, parameters and words are matched so that the digits and
-# quotes inside them are not read as values.
+# quotes inside them are not read as values. Where the end of a token depends on the
+# server (a nested comment, or \' in a plain string) it runs to the end of the statement.
 _TOKENS = re.compile(
     r"""
     (?P<ident>"(?:[^"]|"")*"?)
-    |(?P<comment>--[^\n]*|/\*.*?(?:\*/|\Z))
+    |(?P<comment>--[^\n]*|/\*(?:(?!/\*).)*?\*/|/\*.*)
+    |(?P<ambiguous>'(?:''|[^'])*?\\'.*)
     |(?P<string>[eE]'(?:\\.|''|[^'\\])*'?|'(?:''|[^'])*'?)
     |(?P<dollar>\$(?P<tag>[A-Za-z_]\w*|)\$.*?(?:\$(?P=tag)\$|\Z))
     |(?P<param>\$\d+|%\([^)]*\)s|%s)
@@ -22,7 +24,7 @@ _TOKENS = re.compile(
 
 def _replace(match: "re.Match[str]") -> str:
     kind = match.lastgroup
-    if kind in ("string", "dollar", "number"):
+    if kind in ("ambiguous", "string", "dollar", "number"):
         return "?"
     if kind == "comment":
         return " "

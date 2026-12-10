@@ -24,6 +24,12 @@ from observe_kit.otel.sql import scrub_sql
         ("SELECT /* jane@x.com */ 1", "SELECT   ?"),
         ("SELECT 'unterminated secret", "SELECT ?"),
         ("SELECT /* unterminated secret", "SELECT  "),
+        # A nested comment runs to the end of the statement.
+        ("SELECT /* a /* b */ hidden */ 1", "SELECT  "),
+        # Where this string ends depends on standard_conforming_strings.
+        (r"SELECT 'a\'hidden', 'two'", "SELECT ?"),
+        (r"SELECT 'it''s\'hidden', 'two'", "SELECT ?"),
+        (r"SELECT 'a\\b', 'c'", "SELECT ?, ?"),
     ],
 )
 def test_scrub_sql(sql: str, expected: str) -> None:
