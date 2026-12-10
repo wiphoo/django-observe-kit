@@ -71,12 +71,9 @@ the rest of the statement is hidden.
 
 ## OpenTelemetry metrics
 
-These rules apply to spans only. The OpenTelemetry instrumentation also records
-the metrics `db.client.operation.duration` and
-`db.client.response.returned_rows`, which are exported if your application sets up
-an OpenTelemetry meter provider (Observe Kit does not). Their `db.operation.name`
-attribute is **the first word of the SQL exactly as written**: for
-`SELECT'jane@example.com'`, with no space, it contains the value. If you write raw
-SQL like that and export these metrics, add whitespace after the first keyword or
-drop the attribute with an OpenTelemetry
-metric view.
+If you set `OTEL_SEMCONV_STABILITY_OPT_IN=database` and your application sets up
+an OpenTelemetry meter provider (Observe Kit does not), the instrumentation also
+records the metrics `db.client.operation.duration` and
+`db.client.response.returned_rows`. Their `db.operation.name` attribute is the
+leading word of the SQL, such as `SELECT`, and is left out when the statement does
+not start with a letter or underscore.

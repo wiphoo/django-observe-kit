@@ -1,3 +1,5 @@
+import asyncio
+import importlib
 import sqlite3
 import sys
 from collections.abc import Iterator
@@ -5,7 +7,10 @@ from types import ModuleType
 from typing import Any
 
 import pytest
+from opentelemetry.instrumentation import dbapi
 from opentelemetry.instrumentation.dbapi import instrument_connection
+from opentelemetry.sdk.metrics import MeterProvider
+from opentelemetry.sdk.metrics.export import InMemoryMetricReader
 from opentelemetry.sdk.trace import ReadableSpan, TracerProvider
 from opentelemetry.sdk.trace.export import SimpleSpanProcessor
 from opentelemetry.sdk.trace.export.in_memory_span_exporter import InMemorySpanExporter
@@ -119,6 +124,15 @@ def _install(
         monkeypatch.setitem(sys.modules, driver, stub)
         module = ModuleType(f"opentelemetry.instrumentation.{driver}")
         setattr(module, class_name, _instrumentor(calls, driver, instrumented))
+        setattr(
+            module,
+            "CursorTracer",
+            type(
+                "CursorTracer",
+                (dbapi.CursorTracer,),
+                {"get_operation_name": dbapi.CursorTracer.get_operation_name},
+            ),
+        )
         monkeypatch.setitem(sys.modules, module.__name__, module)
     return calls
 
@@ -157,3 +171,97 @@ def test_missing_instrumentor_raises(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setitem(sys.modules, "opentelemetry.instrumentation.psycopg", None)
     with pytest.raises(ConfigurationError, match=r"django-observe-kit\[postgres\]"):
         init_postgres()
+
+
+def _stub(monkeypatch: pytest.MonkeyPatch, name: str, *classes: str) -> None:
+    module = ModuleType(name)
+    for class_name in classes:
+        setattr(module, class_name, type(class_name, (), {}))
+    monkeypatch.setitem(sys.modules, name, module)
+
+
+@pytest.fixture
+def real_instrumentors(monkeypatch: pytest.MonkeyPatch) -> dict[str, ModuleType]:
+    """The real instrumentor modules, imported against stand-in drivers."""
+    _stub(monkeypatch, "psycopg", "Connection", "AsyncConnection", "Cursor", "AsyncCursor")
+    _stub(monkeypatch, "psycopg.sql", "Composable")
+    _stub(monkeypatch, "psycopg2")
+    _stub(monkeypatch, "psycopg2.extensions", "cursor")
+    _stub(monkeypatch, "psycopg2.sql", "Composed")
+    modules = {}
+    for driver in ("psycopg", "psycopg2"):
+        name = f"opentelemetry.instrumentation.{driver}"
+        # setitem first, so that the module imported here is removed afterwards.
+        monkeypatch.setitem(sys.modules, name, None)
+        del sys.modules[name]
+        modules[driver] = importlib.import_module(name)
+    return modules
+
+
+def _execute(module: ModuleType, mode: str, query_method: Any, sql: str) -> tuple[Any, str]:
+    """Run ``sql`` through ``module.CursorTracer``; return the result and the metrics."""
+    reader = InMemoryMetricReader()
+    db_api = dbapi.DatabaseApiIntegration(
+        "t", "postgresql", meter_provider=MeterProvider(metric_readers=[reader])
+    )
+    tracer = module.CursorTracer(db_api)
+    cursor = sqlite3.connect(":memory:").cursor()
+    if mode == "sync":
+        result = tracer.traced_execution(cursor, query_method, sql)
+    else:
+
+        async def run(statement: str) -> Any:
+            return query_method(statement)
+
+        result = asyncio.run(tracer.traced_execution_async(cursor, run, sql))
+    data = reader.get_metrics_data()
+    assert data is not None
+    return result, data.to_json()
+
+
+_TRACERS = [("psycopg", "sync"), ("psycopg", "async"), ("psycopg2", "sync")]
+
+
+@pytest.mark.parametrize("driver,mode", _TRACERS)
+@pytest.mark.parametrize("sql", ["SELECT'jane@x.com'", "--jane@x.com\nSELECT 1"])
+def test_metrics_hide_values(
+    real_instrumentors: dict[str, ModuleType],
+    monkeypatch: pytest.MonkeyPatch,
+    driver: str,
+    mode: str,
+    sql: str,
+) -> None:
+    monkeypatch.setattr(dbapi, "_report_new", lambda mode: True)
+    init_postgres()
+    cursor = sqlite3.connect(":memory:").cursor()
+    _, metrics = _execute(real_instrumentors[driver], mode, cursor.execute, sql)
+    assert "db.client.operation.duration" in metrics
+    assert "jane" not in metrics
+
+
+@pytest.mark.parametrize("driver,mode", _TRACERS)
+@pytest.mark.parametrize("sql", ["   ", "/* c */"])
+def test_query_without_words_reaches_the_driver(
+    real_instrumentors: dict[str, ModuleType],
+    monkeypatch: pytest.MonkeyPatch,
+    driver: str,
+    mode: str,
+    sql: str,
+) -> None:
+    monkeypatch.setattr(dbapi, "_report_new", lambda mode: True)
+    init_postgres()
+
+    def query_method(statement: str) -> None:
+        raise sqlite3.ProgrammingError("empty query")
+
+    with pytest.raises(sqlite3.ProgrammingError, match="empty query"):
+        _execute(real_instrumentors[driver], mode, query_method, sql)
+
+
+def test_reset_restores_operation_name(real_instrumentors: dict[str, ModuleType]) -> None:
+    classes = [module.CursorTracer for module in real_instrumentors.values()]
+    originals = [cls.__dict__["get_operation_name"] for cls in classes]
+    init_postgres()
+    assert all(c.__dict__["get_operation_name"] is not o for c, o in zip(classes, originals))
+    postgres_integration._reset_for_tests()
+    assert [c.__dict__["get_operation_name"] for c in classes] == originals

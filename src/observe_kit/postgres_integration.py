@@ -18,6 +18,30 @@ _LEADING_WORD = re.compile(r"[A-Za-z_]*")
 _INSTALL_HINT = "Install django-observe-kit[postgres] and psycopg or psycopg2."
 
 _initialized = False
+# Tracer classes whose get_operation_name is wrapped, with the original method.
+_originals: dict[type, Any] = {}
+
+
+def _limit_operation_name(tracer_class: type) -> None:
+    """Make ``tracer_class`` report only the leading word of the operation name.
+
+    Upstream takes the first token of the SQL as written and records it on metrics,
+    which do not pass through the tracer. It also raises ``IndexError`` for a query
+    made only of whitespace or a comment.
+    """
+    if tracer_class in _originals:
+        return
+    original = tracer_class.__dict__["get_operation_name"]
+
+    def get_operation_name(self: Any, cursor: Any, args: Any) -> str:
+        try:
+            match = _LEADING_WORD.match(original(self, cursor, args))
+        except Exception:
+            return ""
+        return match.group() if match else ""
+
+    _originals[tracer_class] = original
+    setattr(tracer_class, "get_operation_name", get_operation_name)
 
 
 def _rewrite(key: str, value: Any) -> Any:
@@ -66,6 +90,7 @@ def init_postgres(tracer_provider: Optional[TracerProvider] = None) -> None:
         if instrumentor.is_instrumented_by_opentelemetry:
             instrumentor.uninstrument()
         instrumentor.instrument(tracer_provider=provider)
+        _limit_operation_name(module.CursorTracer)
         found = True
 
     if not found:
@@ -76,3 +101,6 @@ def init_postgres(tracer_provider: Optional[TracerProvider] = None) -> None:
 def _reset_for_tests() -> None:
     global _initialized
     _initialized = False
+    for tracer_class, original in _originals.items():
+        setattr(tracer_class, "get_operation_name", original)
+    _originals.clear()
