@@ -52,6 +52,23 @@ def test_unclosed_parameters_scrub_in_linear_time() -> None:
     assert time.perf_counter() - start < 2
 
 
+def test_long_non_ascii_tag_scrubs_in_linear_time() -> None:
+    start = time.perf_counter()
+    scrub_sql("$" + "ä" * 10_000)
+    assert time.perf_counter() - start < 2
+
+
+@pytest.mark.parametrize(
+    "sql,expected",
+    [
+        ('SELECT "a \'secret\' ""', "SELECT ?"),
+        ('SELECT "a""b", "c""" FROM t', 'SELECT "a""b", "c""" FROM t'),
+    ],
+)
+def test_identifier_with_doubled_quotes(sql: str, expected: str) -> None:
+    assert scrub_sql(sql) == expected
+
+
 def test_long_statement_is_cut() -> None:
     out = scrub_sql("INSERT INTO t VALUES " + "(1)," * 5000)
     assert len(out) == 2000 and out.endswith("...")
