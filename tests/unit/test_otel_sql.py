@@ -1,0 +1,35 @@
+import pytest
+
+from observe_kit.otel.sql import scrub_sql
+
+
+@pytest.mark.parametrize(
+    "sql,expected",
+    [
+        ("SELECT * FROM users WHERE email = 'jane@x.com'", "SELECT * FROM users WHERE email = ?"),
+        (
+            "SELECT col1 FROM t2 WHERE a = 5 AND b = 1.5e3",
+            "SELECT col1 FROM t2 WHERE a = ? AND b = ?",
+        ),
+        (
+            'SELECT "user"."id" FROM "user" WHERE "user"."id" = %s',
+            'SELECT "user"."id" FROM "user" WHERE "user"."id" = %s',
+        ),
+        ("SELECT $1, %(name)s", "SELECT $1, %(name)s"),
+        ("SELECT 'it''s secret'", "SELECT ?"),
+        (r"SELECT E'a\'secret'", "SELECT ?"),
+        ("SELECT $$secret$$, $tag$ a $$ secret $tag$", "SELECT ?, ?"),
+        ("SELECT 0xDEADBEEF, X'1F'", "SELECT ?, X?"),
+        ("SELECT 1 -- jane@x.com", "SELECT ?  "),
+        ("SELECT /* jane@x.com */ 1", "SELECT   ?"),
+        ("SELECT 'unterminated secret", "SELECT ?"),
+        ("SELECT /* unterminated secret", "SELECT  "),
+    ],
+)
+def test_scrub_sql(sql: str, expected: str) -> None:
+    assert scrub_sql(sql) == expected
+
+
+def test_long_statement_is_cut() -> None:
+    out = scrub_sql("INSERT INTO t VALUES " + "(1)," * 5000)
+    assert len(out) == 2000 and out.endswith("...")

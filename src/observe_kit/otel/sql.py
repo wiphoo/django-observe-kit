@@ -1,0 +1,37 @@
+"""Remove literal values from SQL text before it is recorded on a span."""
+
+import re
+
+_MAX_LENGTH = 2000
+
+# Order matters: identifiers, parameters and words are matched so that the digits and
+# quotes inside them are not read as values.
+_TOKENS = re.compile(
+    r"""
+    (?P<ident>"(?:[^"]|"")*"?)
+    |(?P<comment>--[^\n]*|/\*.*?(?:\*/|\Z))
+    |(?P<string>[eE]'(?:\\.|''|[^'\\])*'?|'(?:''|[^'])*'?)
+    |(?P<dollar>\$(?P<tag>[A-Za-z_]\w*|)\$.*?(?:\$(?P=tag)\$|\Z))
+    |(?P<param>\$\d+|%\([^)]*\)s|%s)
+    |(?P<word>[A-Za-z_][\w$]*)
+    |(?P<number>\.?\d[\w.]*)
+    """,
+    re.S | re.X,
+)
+
+
+def _replace(match: "re.Match[str]") -> str:
+    kind = match.lastgroup
+    if kind in ("string", "dollar", "number"):
+        return "?"
+    if kind == "comment":
+        return " "
+    return match.group()
+
+
+def scrub_sql(sql: str) -> str:
+    """Return ``sql`` with literals as ``?`` and comments removed, at most 2000 characters."""
+    scrubbed = _TOKENS.sub(_replace, sql)
+    if len(scrubbed) > _MAX_LENGTH:
+        return scrubbed[: _MAX_LENGTH - 3] + "..."
+    return scrubbed
