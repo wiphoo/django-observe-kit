@@ -71,9 +71,11 @@ the rest of the statement is hidden.
 
 ## OpenTelemetry metrics
 
-If you set `OTEL_SEMCONV_STABILITY_OPT_IN=database` and your application sets up
-an OpenTelemetry meter provider (Observe Kit does not), the instrumentation also
-records the metrics `db.client.operation.duration` and
-`db.client.response.returned_rows`. Their `db.operation.name` attribute is the
-leading word of the SQL, such as `SELECT`, and is left out when the statement does
-not start with a letter or underscore.
+If your application sets up an OpenTelemetry meter provider (Observe Kit does
+not), the instrumentation can also record the metrics
+`db.client.operation.duration` and `db.client.response.returned_rows`. With
+OpenTelemetry instrumentation 0.66b2 this happens only if you set
+`OTEL_SEMCONV_STABILITY_OPT_IN=database`; with 0.67b1 it happens without it too.
+Their `db.operation.name` attribute is the leading word of the SQL, such as
+`SELECT`, and is left out when there is none, as in a query that is only a
+comment.
