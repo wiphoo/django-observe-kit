@@ -72,3 +72,18 @@ def test_identifier_with_doubled_quotes(sql: str, expected: str) -> None:
 def test_long_statement_is_cut() -> None:
     out = scrub_sql("INSERT INTO t VALUES " + "(1)," * 5000)
     assert len(out) == 2000 and out.endswith("...")
+
+
+def test_very_long_statement_scrubs_quickly() -> None:
+    sql = "INSERT INTO t VALUES " + "(1, 'a')," * 500_000
+    start = time.perf_counter()
+    out = scrub_sql(sql)
+    assert time.perf_counter() - start < 0.5
+    assert len(out) == 2000 and out.endswith("...")
+
+
+def test_literal_across_the_input_limit_is_hidden() -> None:
+    # The comment scrubs to one space, so the output is far below 2000 characters.
+    head = "SELECT /*" + "c" * 19_975 + "*/ '"
+    assert len(head) < 20_000 < len(head) + 30
+    assert scrub_sql(head + "jane" * 20 + "' FROM t") == "SELECT   ?..."

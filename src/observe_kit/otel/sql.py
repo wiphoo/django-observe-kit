@@ -3,6 +3,9 @@
 import re
 
 _MAX_LENGTH = 2000
+# Only this much of a statement is read, to bound the time spent on bulk inserts.
+# A token cut short here is hidden to the end.
+_MAX_INPUT = 20_000
 
 # Order matters: identifiers, parameters and words are matched so that the digits and
 # quotes inside them are not read as values. Where the end of a token depends on the
@@ -35,7 +38,7 @@ def _replace(match: "re.Match[str]") -> str:
 
 def scrub_sql(sql: str) -> str:
     """Return ``sql`` with literals as ``?`` and comments removed, at most 2000 characters."""
-    scrubbed = _TOKENS.sub(_replace, sql)
-    if len(scrubbed) > _MAX_LENGTH:
+    scrubbed = _TOKENS.sub(_replace, sql[:_MAX_INPUT])
+    if len(sql) > _MAX_INPUT or len(scrubbed) > _MAX_LENGTH:
         return scrubbed[: _MAX_LENGTH - 3] + "..."
     return scrubbed
