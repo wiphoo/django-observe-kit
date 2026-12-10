@@ -9,12 +9,13 @@ _MAX_LENGTH = 2000
 # server (a nested comment, or \' in a plain string) it runs to the end of the statement.
 _TOKENS = re.compile(
     r"""
-    (?P<ident>"(?:[^"]|"")*"?)
+    (?P<ident>"(?:[^"]|"")*")
+    |(?P<unclosed>".*)
     |(?P<comment>--[^\n]*|/\*(?:(?!/\*).)*?\*/|/\*.*)
     |(?P<ambiguous>'(?:''|[^'])*?\\'.*)
     |(?P<string>[eE]'(?:\\.|''|[^'\\])*'?|'(?:''|[^'])*'?)
-    |(?P<dollar>\$(?P<tag>[A-Za-z_]\w*|)\$.*?(?:\$(?P=tag)\$|\Z))
-    |(?P<param>\$\d+|%\([^)]*\)s|%s)
+    |(?P<dollar>\$(?P<tag>(?:(?:[^\W\d]|[^\x00-\x7f])(?:\w|[^\x00-\x7f])*)?)\$.*?(?:\$(?P=tag)\$|\Z))
+    |(?P<param>\$\d+|%\(\w*\)s|%s)
     |(?P<word>[A-Za-z_][\w$]*)
     |(?P<number>\.?\d[\w.]*)
     """,
@@ -24,7 +25,7 @@ _TOKENS = re.compile(
 
 def _replace(match: "re.Match[str]") -> str:
     kind = match.lastgroup
-    if kind in ("ambiguous", "string", "dollar", "number"):
+    if kind in ("unclosed", "ambiguous", "string", "dollar", "number"):
         return "?"
     if kind == "comment":
         return " "

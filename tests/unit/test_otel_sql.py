@@ -1,3 +1,5 @@
+import time
+
 import pytest
 
 from observe_kit.otel.sql import scrub_sql
@@ -34,6 +36,20 @@ from observe_kit.otel.sql import scrub_sql
 )
 def test_scrub_sql(sql: str, expected: str) -> None:
     assert scrub_sql(sql) == expected
+
+
+def test_non_ascii_dollar_tag_is_scrubbed() -> None:
+    assert scrub_sql("SELECT $ä$ jane@x.com $ä$, $aö1$ b $aö1$") == "SELECT ?, ?"
+
+
+def test_unterminated_identifier_is_hidden() -> None:
+    assert scrub_sql("SELECT \"unterminated, 'secret'") == "SELECT ?"
+
+
+def test_unclosed_parameters_scrub_in_linear_time() -> None:
+    start = time.perf_counter()
+    scrub_sql("%(" * 100_000)
+    assert time.perf_counter() - start < 2
 
 
 def test_long_statement_is_cut() -> None:
