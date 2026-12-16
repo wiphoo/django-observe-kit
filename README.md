@@ -36,6 +36,7 @@ Read all [known limitations](https://github.com/wiphoo/django-observe-kit/blob/m
 - **Request context and logging:** JSON logs with request fields, including a `request_complete` event.
 - **Tracing:** OpenTelemetry traces and log export over OTLP/HTTP, and an `X-Trace-Id` response header. Incoming trace headers are ignored unless `TRUST_INCOMING_TRACE_CONTEXT` is on.
 - **Metrics:** Prometheus request, in-flight request, latency and database metrics on `/metrics`.
+- **PostgreSQL tracing:** optional. `init_postgres()` adds a span for each query, with values replaced by `?`. [Details](https://github.com/wiphoo/django-observe-kit/blob/main/docs/postgres.md).
 - **Sentry:** error and transaction scrubbing at a configurable PII level. Sentry metrics and logs are disabled because they would bypass it.
 - **DRF, audit log and Wagtail:** optional integrations.
 
@@ -54,7 +55,7 @@ Read all [known limitations](https://github.com/wiphoo/django-observe-kit/blob/m
 pip install django-observe-kit
 ```
 
-For the Wagtail integration, install `"django-observe-kit[wagtail]"` instead.
+For the Wagtail integration, install `"django-observe-kit[wagtail]"` instead. For [PostgreSQL tracing](https://github.com/wiphoo/django-observe-kit/blob/main/docs/postgres.md), install `"django-observe-kit[postgres]"`.
 
 ## Quickstart
 
@@ -213,6 +214,7 @@ Audit rows are protected only against [ordinary ORM calls](https://github.com/wi
 - [Configuration reference](https://github.com/wiphoo/django-observe-kit/blob/main/docs/configuration.md)
 - [Middleware reference](https://github.com/wiphoo/django-observe-kit/blob/main/docs/middleware.md)
 - [PII sanitization and known limitations](https://github.com/wiphoo/django-observe-kit/blob/main/docs/pii.md)
+- [PostgreSQL tracing](https://github.com/wiphoo/django-observe-kit/blob/main/docs/postgres.md): a span for each query
 - [Multi-process servers](https://github.com/wiphoo/django-observe-kit/blob/main/docs/metrics-multiprocess.md): `/metrics` under gunicorn
 - [HyperDX quickstart](https://github.com/wiphoo/django-observe-kit/blob/main/docs/HYPERDX_QUICKSTART.md)
 - [Changelog](https://github.com/wiphoo/django-observe-kit/blob/main/CHANGELOG.md)
