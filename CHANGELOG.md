@@ -13,6 +13,10 @@ All notable changes to this project will be documented in this file.
 
 - PostgreSQL tracing: `init_postgres()` adds a span for each query, with values replaced by `?`. Install with `django-observe-kit[postgres]`. See [PostgreSQL tracing](https://github.com/wiphoo/django-observe-kit/blob/main/docs/postgres.md).
 
+### Fixed
+
+- OpenTelemetry log export: with `opentelemetry-sdk` 1.46 and the `logs` PII level `NONE`, logging a dict or list that Python cannot turn into text (nested too deeply, or holding an object whose `repr` fails) no longer raises into the application.
+
 ## [0.4.1] - 2026-12-08
 
 ### Fixed
