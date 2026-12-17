@@ -220,8 +220,12 @@ def _deep() -> list[Any]:
 
 @pytest.mark.parametrize(
     "call",
-    [lambda log: log.info(_deep()), lambda log: log.info(memoryview(bytes(4)).cast("B", [2, 2]))],
-    ids=["too-deep", "2d-memoryview"],
+    [
+        lambda log: log.info(_deep()),
+        lambda log: log.info(memoryview(bytes(4)).cast("B", [2, 2])),
+        lambda log: log.info({"key": _Broken()}),
+    ],
+    ids=["too-deep", "2d-memoryview", "broken-repr"],
 )
 def test_a_value_that_cannot_be_walked_never_raises_into_the_caller(call: Any) -> None:
     # Neither raised before surrogate replacement. Protobuf cannot encode them (nor

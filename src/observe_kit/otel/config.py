@@ -182,12 +182,21 @@ class _SafeOTelLogHandler(LoggingHandler):
         super().emit(record)
 
     def _translate(self, record: logging.LogRecord) -> Any:
-        translated = super()._translate(record)
+        body = record.msg
+        if (
+            self.formatter
+            or record.args
+            or isinstance(body, str)
+            or not isinstance(body, _BODY_TYPES)
+        ):
+            return super()._translate(record)
         # The handler of SDK >= 1.46 turns a non-string ``msg`` into a string; the SDK's
-        # kept structured bodies (dict, list, numbers), so do the same.
-        if not self.formatter and not record.args and not isinstance(record.msg, str):
-            if isinstance(record.msg, _BODY_TYPES):
-                translated.body = record.msg
+        # kept structured bodies (dict, list, numbers), so do the same. Hide ``msg`` from
+        # it (the record is our copy): ``str()`` raises on very deep nesting or a broken
+        # ``__repr__``, and at ``NONE`` that would reach the caller's log call.
+        record.msg = ""
+        translated = super()._translate(record)
+        translated.body = body
         return translated
 
     def _get_attributes(self, record: logging.LogRecord) -> Any:
