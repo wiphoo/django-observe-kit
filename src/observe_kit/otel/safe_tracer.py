@@ -84,6 +84,7 @@ class SafeTracerProvider(trace.TracerProvider):
         instrumenting_library_version: Optional[str] = None,
         schema_url: Optional[str] = None,
         attributes: Any = None,
+        **_kwargs: Any,  # in the base signature since OpenTelemetry 1.46
     ) -> trace.Tracer:
         tracer = trace.get_tracer(
             instrumenting_module_name, instrumenting_library_version, self._provider, schema_url
