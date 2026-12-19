@@ -49,3 +49,9 @@ updates:
       prefix: "chore(ci)"
     labels:
       - "dependencies"
+    groups:
+      # init, analyze and upload-sarif must run the same version: a PR that
+      # bumps only one of them fails the CodeQL job.
+      codeql-action:
+        patterns:
+          - "github/codeql-action*"
