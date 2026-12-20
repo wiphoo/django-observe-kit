@@ -105,7 +105,7 @@ services:
 
   # ClickHouse database (used for observability data storage)
   clickhouse:
-    image: clickhouse/clickhouse-server:latest
+    image: clickhouse/clickhouse-server:25.8
     container_name: observe_kit-clickhouse
     ports:
       - "127.0.0.1:${OBSERVE_KIT_INTEGRATION_CLICKHOUSE_HTTP_PORT:-28123}:8123"  # HTTP interface (shifted port to avoid conflicts)
@@ -141,10 +141,13 @@ services:
         aliases:
           - ch-server
     healthcheck:
-      test: ["CMD", "wget", "--spider", "-q", "http://localhost:8123/ping"]
+      # Newer clickhouse-server images ship no wget and no shell, so probe with the
+      # bundled client (works on every release); the password matches CLICKHOUSE_PASSWORD.
+      test: ["CMD", "clickhouse-client", "--password", "clickhouse", "--query", "SELECT 1"]
       interval: 10s
       timeout: 5s
-      retries: 5
+      retries: 10
+      start_period: 20s
 
   # MongoDB for HyperDX session storage (required by HyperDX)
   # Note: ClickHouse is used for observability data storage, MongoDB is only for HyperDX sessions
@@ -256,7 +259,9 @@ services:
   # Initialize ClickHouse tables for OpenTelemetry data
   # Creates otel_logs, otel_traces, and otel_metrics tables
   init-clickhouse:
-    image: clickhouse/clickhouse-client:latest
+    # Same pinned release as the server: the standalone client image is stale and the
+    # server image already ships clickhouse-client.
+    image: clickhouse/clickhouse-server:25.8
     container_name: observe_kit-init-clickhouse
     volumes:
       - ./scripts/create_clickhouse_tables.sql:/create_tables.sql:ro
