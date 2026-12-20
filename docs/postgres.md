@@ -15,7 +15,7 @@ skips an older driver and only logs an error, so no spans appear.**
 
 ## Set up
 
-Call `init_postgres()` after `init_tracing()` and before the first database
+Call `init_postgres()` after `init_tracing()` (the provider is looked up at that moment) and before the first database
 connection is opened. In `wsgi.py`:
 
 ```python
@@ -30,7 +30,8 @@ In `asgi.py`, call it the same way after `get_asgi_application()`. Processes tha
 do not load either file, such as most management commands, are not traced unless
 they call it too.
 
-`init_postgres()` uses the global tracer provider; pass `tracer_provider=` to use
+Only the first call has an effect; later calls in the same process do nothing, even with a
+different `tracer_provider`. `init_postgres()` uses the global tracer provider; pass `tracer_provider=` to use
 another one. It replaces OpenTelemetry instrumentation set up earlier with
 `instrument()` for these two drivers, for connections opened afterwards.
 Connections that are already open, or set up with `instrument_connection()`, keep

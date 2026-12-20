@@ -57,6 +57,8 @@ pip install django-observe-kit
 
 For the Wagtail integration, install `"django-observe-kit[wagtail]"` instead. For [PostgreSQL tracing](https://github.com/wiphoo/django-observe-kit/blob/main/docs/postgres.md), install `"django-observe-kit[postgres]"`.
 
+Then call `observe_kit.postgres_integration.init_postgres()` once, after Django setup and before the first database connection (for example in `wsgi.py` after `get_wsgi_application()`). It needs `psycopg` or `psycopg2`, which your application installs itself, and raises `ConfigurationError` if neither is importable.
+
 ## Quickstart
 
 **1. Settings.** Add this to the end of your project's `settings.py`. Keep the middleware in this order, and after Django's `AuthenticationMiddleware` so that logs include the user ID.
