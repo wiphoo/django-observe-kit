@@ -1,5 +1,7 @@
 import asyncio
+import importlib
 import logging
+from types import SimpleNamespace
 
 import fakeredis
 import pytest
@@ -327,3 +329,123 @@ def test_plain_clients_give_no_warning(caplog):
     for _ in range(3):
         fakeredis.FakeRedis().get("k")
     assert _records(caplog) == []
+
+
+def _transaction_strategy(module, send):
+    """A cluster transaction pipeline without a server: ``send`` answers each command."""
+    strategy = object.__new__(module.TransactionStrategy)
+    strategy._watching = False
+    strategy._explicit_transaction = False
+    strategy._pipeline_slots = set()
+    strategy._retrying = None
+    if module.__name__ == "redis.cluster":
+        strategy._resolve_transaction_slot = lambda *args: 1
+        strategy._retry = SimpleNamespace(call_with_retry=lambda do, *a, **k: do())
+    else:
+
+        async def resolve(*args):
+            return 1
+
+        async def call_with_retry(do, *args, **kwargs):
+            return await do()
+
+        strategy._resolve_transaction_slot = resolve
+        strategy._retry = SimpleNamespace(call_with_retry=call_with_retry)
+        node = SimpleNamespace(node=None)
+        strategy._pipe = SimpleNamespace(
+            cluster_client=SimpleNamespace(_initialize=False, commands_parser=node)
+        )
+    strategy._get_connection_and_send_command = send
+    return strategy
+
+
+@pytest.mark.parametrize("module_name", ["redis.cluster", "redis.asyncio.cluster"])
+def test_cluster_transaction_watch_is_recorded(caplog, module_name):
+    """WATCH and the commands run while watching go through TransactionStrategy's own path."""
+    module = importlib.import_module(module_name)
+    is_async = module_name != "redis.cluster"
+    provider, exporter = _provider()
+    init_redis(slow_ms=10_000, tracer_provider=provider)
+    before = {(c, s): _total(c, s) for c, s in [("WATCH", "ok"), ("GET", "ok"), ("LPUSH", "error")]}
+
+    def answer(*args, **options):
+        if args[0] == "LPUSH":
+            raise redis.ResponseError("WRONGTYPE k:tok123 holds the wrong kind of value")
+        return "v"
+
+    async def async_answer(*args, **options):
+        return answer(*args, **options)
+
+    strategy = _transaction_strategy(module, async_answer if is_async else answer)
+
+    async def run_async():
+        for command in ("WATCH", "GET"):
+            await strategy.execute_command(command, "k:tok123")
+        with pytest.raises(redis.ResponseError):
+            await strategy.execute_command("LPUSH", "k:tok123", "v")
+
+    if is_async:
+        asyncio.run(run_async())
+    else:
+        for command in ("WATCH", "GET"):
+            strategy.execute_command(command, "k:tok123")
+        with pytest.raises(redis.ResponseError):
+            strategy.execute_command("LPUSH", "k:tok123", "v")
+
+    for (command, status), count in before.items():
+        assert _total(command, status) == count + 1
+    spans = exporter.get_finished_spans()
+    assert [span.name for span in spans] == ["WATCH", "GET", "LPUSH"]
+    assert spans[2].status.description == "ResponseError"
+    assert spans[2].events == ()
+    assert all(span.attributes["db.system"] == "redis" for span in spans)
+    (failed,) = _records(caplog)
+    assert failed.error == "ResponseError"
+    text = "".join(span.to_json() for span in spans) + str(failed.__dict__)
+    assert "tok123" not in text and "WRONGTYPE" not in text
+
+
+@pytest.mark.parametrize("module_name", ["redis.cluster", "redis.asyncio.cluster"])
+def test_redirected_cluster_pipeline_counts_once(monkeypatch, caplog, module_name):
+    """On MOVED/ASK, redis-py runs each queued command again through the cluster client's
+    ``execute_command``; that retry belongs to the pipeline and is not recorded again."""
+    module = importlib.import_module(module_name)
+    is_async = module_name != "redis.cluster"
+    client = object.__new__(module.RedisCluster)
+
+    if is_async:
+
+        async def command(self, *args, **kwargs):
+            return "v"
+
+        async def execute(self, *args, **kwargs):
+            return [await client.execute_command("GET", f"k{i}:tok123") for i in range(3)]
+
+    else:
+
+        def command(self, *args, **kwargs):
+            return "v"
+
+        def execute(self, *args, **kwargs):
+            return [client.execute_command("GET", f"k{i}:tok123") for i in range(3)]
+
+    monkeypatch.setattr(module.RedisCluster, "execute_command", command)
+    monkeypatch.setattr(module.ClusterPipeline, "execute", execute)
+    provider, exporter = _provider()
+    init_redis(slow_ms=0, tracer_provider=provider)
+    pipelines, gets = _total("PIPELINE", "ok"), _total("GET", "ok")
+    pipe = object.__new__(module.ClusterPipeline)
+    if is_async:
+        assert asyncio.run(pipe.execute()) == ["v"] * 3
+    else:
+        assert pipe.execute() == ["v"] * 3
+    assert _total("PIPELINE", "ok") == pipelines + 1
+    assert _total("GET", "ok") == gets
+    assert len(exporter.get_finished_spans()) == 1
+    assert [r.redis_command for r in _records(caplog)] == ["PIPELINE"]
+    # Commands outside a pipeline are still recorded.
+    if is_async:
+        asyncio.run(client.execute_command("GET", "k"))
+    else:
+        client.execute_command("GET", "k")
+    assert _total("GET", "ok") == gets + 1

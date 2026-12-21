@@ -274,21 +274,134 @@ def _assert_safe_spans(exporter):
         assert "tok123" not in span.to_json()
 
 
-def test_client_instrumented_before_init_is_replaced(provider, exporter, caplog):
+def _instrument_client(client, provider=None):
+    from opentelemetry.instrumentation.redis import RedisInstrumentor
+
+    RedisInstrumentor().instrument_client(client, tracer_provider=provider)
+
+
+def _state():
+    """What init_redis changes: compared before and after a refused start."""
+    from opentelemetry.instrumentation.redis import RedisInstrumentor
+
+    from observe_kit import redis_integration
+    from observe_kit.redis_keys import key_prefix_enabled
+
+    return (
+        vars(redis.Redis)["execute_command"],
+        vars(RedisInstrumentor)["instrument_client"],
+        RedisInstrumentor().is_instrumented_by_opentelemetry,
+        list(redis_integration._wrapped),
+        redis_integration._initialized,
+        key_prefix_enabled(),
+    )
+
+
+def test_client_instrumented_before_init_stops_startup(provider, exporter):
+    import gc
+
+    from opentelemetry.instrumentation.redis import RedisInstrumentor
+
+    RedisInstrumentor().instrument(tracer_provider=provider)  # replaced later, not now
+    client = fakeredis.FakeRedis()
+    _instrument_client(client, provider)
+    attrs = dict(vars(client))
+    before = _state()
+    with pytest.raises(ConfigurationError) as error:
+        init_redis(key_prefix=True, tracer_provider=provider)
+    message = str(error.value)
+    assert "instrument_client()" in message
+    assert "FakeRedis" not in message and "0x" not in message
+    assert _state() == before  # nothing half done
+    assert vars(client) == attrs  # the client is not modified
+    # uninstrument_client() leaves the instrument() layer bound on the client.
+    RedisInstrumentor().uninstrument_client(client)
+    with pytest.raises(ConfigurationError):
+        init_redis(tracer_provider=provider)
+    # Fixed by the application: the retry works.
+    del client, error, attrs
+    gc.collect()
+    init_redis(tracer_provider=provider)
+    exporter.clear()
+    client = fakeredis.FakeRedis()
+    _unknown_command(client)
+    _assert_safe_spans(exporter)
+
+
+def test_uninstrumented_client_does_not_stop_startup(provider, exporter):
     from opentelemetry.instrumentation.redis import RedisInstrumentor
 
     client = fakeredis.FakeRedis()
-    RedisInstrumentor().instrument_client(client, tracer_provider=provider)
-    pipe = client.pipeline()  # carries its own layers too
+    _instrument_client(client, provider)
+    RedisInstrumentor().uninstrument_client(client)
+    assert vars(client)["_is_instrumented_by_opentelemetry"]  # the flag stays set
     init_redis(tracer_provider=provider)
     _unknown_command(client)
-    _failing_get()
-    _assert_safe_spans(exporter)
-    for obj, names in ((client, ("execute_command", "pipeline")), (pipe, ("execute",))):
-        assert not set(names) & set(vars(obj))
-    assert any(
-        r.name == "observe_kit.redis" and r.levelno == logging.WARNING for r in caplog.records
-    )
+    # uninstrument_client() put back the methods from before init_redis: documented.
+    assert exporter.get_finished_spans() == ()
+
+
+def test_dropped_instrumented_client_does_not_stop_startup():
+    import gc
+
+    client = fakeredis.FakeRedis()
+    _instrument_client(client)
+    del client
+    gc.collect()
+    init_redis()
+
+
+@pytest.mark.parametrize(
+    "module", ["redis", "redis.asyncio", "redis.cluster", "redis.asyncio.cluster"]
+)
+def test_every_client_kind_is_checked(module):
+    """No server needed: a bare client object, instrumented the way instrument_client does."""
+    import importlib
+
+    cls = importlib.import_module(module).RedisCluster if "cluster" in module else None
+    cls = cls or importlib.import_module(module).Redis
+    client = object.__new__(cls)
+    _instrument_client(client)
+    with pytest.raises(ConfigurationError):
+        init_redis()
+
+
+def test_wrapper_on_top_of_client_instrumentation_still_stops_startup():
+    import functools
+
+    client = fakeredis.FakeRedis()
+    _instrument_client(client)
+    client.execute_command = functools.partial(client.execute_command)
+    with pytest.raises(ConfigurationError):
+        init_redis()
+
+
+def test_application_override_is_kept():
+    import types
+
+    client = fakeredis.FakeRedis()
+    original = client.execute_command
+
+    def prefixed(self, command, key, *rest, **kwargs):
+        return original(command, f"tenant1:{key}", *rest, **kwargs)
+
+    client.execute_command = types.MethodType(prefixed, client)
+    init_redis()
+    client.set("k", "v")
+    assert original("GET", "tenant1:k") == b"v"
+
+
+def test_failed_check_logs_a_warning(monkeypatch, caplog):
+    import gc
+
+    def broken():
+        raise RuntimeError("detail")
+
+    monkeypatch.setattr(gc, "get_objects", broken)
+    init_redis()
+    (message,) = _warnings(caplog)
+    assert "RuntimeError" in message and "detail" not in message
+    assert "instrument_client" in message
 
 
 def _warnings(caplog):
@@ -311,61 +424,6 @@ def test_instrument_client_after_init_does_nothing(provider, exporter, caplog):
     assert all("tok123" not in m and "FakeRedis" not in m for m in _warnings(caplog))
     _unknown_command(client)
     _assert_safe_spans(exporter)
-
-
-def test_async_client_instrumented_before_init_is_replaced(provider, exporter):
-    import asyncio
-
-    from opentelemetry.instrumentation.redis import RedisInstrumentor
-
-    async def run():
-        client = fakeredis.FakeAsyncRedis()
-        RedisInstrumentor().instrument_client(client, tracer_provider=provider)
-        init_redis(tracer_provider=provider)
-        assert "execute_command" not in vars(client)
-        with pytest.raises(redis.ResponseError):
-            await client.execute_command("NOSUCHCMD", "k:tok123")
-        await client.aclose()
-
-    asyncio.run(run())
-    _assert_safe_spans(exporter)
-
-
-@pytest.mark.parametrize("module", ["redis.cluster", "redis.asyncio.cluster"])
-def test_cluster_client_instrumented_before_init_is_replaced(module):
-    """No cluster server here: a bare client object, checked for the layers only."""
-    import importlib
-
-    from opentelemetry.instrumentation.redis import RedisInstrumentor
-
-    cls = importlib.import_module(module).RedisCluster
-    client = object.__new__(cls)
-    RedisInstrumentor().instrument_client(client)
-    assert {"execute_command", "pipeline"} <= set(vars(client))
-    init_redis()
-    assert not {"execute_command", "pipeline"} & set(vars(client))
-    assert vars(client)["_is_instrumented_by_opentelemetry"] is False
-
-
-def test_layer_patched_on_top_of_client_instrumentation(provider, exporter):
-    from opentelemetry.instrumentation.redis import RedisInstrumentor
-
-    client = fakeredis.FakeRedis()
-    RedisInstrumentor().instrument_client(client, tracer_provider=provider)
-    inner = client.execute_command
-    calls = []
-
-    def patched(*args, **kwargs):  # another library, patching this client
-        calls.append(args[0])
-        return inner(*args, **kwargs)
-
-    client.execute_command = patched
-    init_redis(tracer_provider=provider)
-    assert vars(client)["execute_command"] is patched
-    _unknown_command(client)
-    assert calls == ["NOSUCHCMD"]
-    for span in exporter.get_finished_spans():  # the instrumentor's layer is gone
-        assert span.events == ()
 
 
 def test_reset_restores_instrument_client():

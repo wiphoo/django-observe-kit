@@ -3,13 +3,15 @@
 Needs the ``django-observe-kit[redis]`` extra.
 """
 
+import contextlib
 import gc
 import importlib
-import inspect
 import logging
 import re
+import sys
 import time
 import types
+from contextvars import ContextVar
 from typing import Any, Awaitable, Callable, Optional
 
 from opentelemetry import trace
@@ -60,25 +62,51 @@ _SPAN_NAMES = frozenset({"redis", "redis.search", "redis.create_index"})
 _STATEMENTS = frozenset({"db.statement", "db.query.text"})
 _FAILURE_LOG_INTERVAL = 10.0
 _PIPELINE = "PIPELINE"
-# (module, class, method, fixed label or None for args[0], async)
-_TARGETS: tuple[tuple[str, str, str, Optional[str], bool], ...] = (
-    ("redis", "Redis", "execute_command", None, False),
-    ("redis.client", "Pipeline", "immediate_execute_command", None, False),
-    ("redis.client", "Pipeline", "execute", _PIPELINE, False),
-    ("redis.cluster", "RedisCluster", "execute_command", None, False),
-    ("redis.cluster", "ClusterPipeline", "execute", _PIPELINE, False),
-    ("redis.asyncio", "Redis", "execute_command", None, True),
-    ("redis.asyncio.client", "Pipeline", "immediate_execute_command", None, True),
-    ("redis.asyncio.client", "Pipeline", "execute", _PIPELINE, True),
-    ("redis.asyncio.cluster", "RedisCluster", "execute_command", None, True),
-    ("redis.asyncio.cluster", "ClusterPipeline", "execute", _PIPELINE, True),
+# (module, class, method, fixed label or None for args[0], async, own span)
+_TARGETS: tuple[tuple[str, str, str, Optional[str], bool, bool], ...] = (
+    ("redis", "Redis", "execute_command", None, False, False),
+    ("redis.client", "Pipeline", "immediate_execute_command", None, False, False),
+    ("redis.client", "Pipeline", "execute", _PIPELINE, False, False),
+    ("redis.cluster", "RedisCluster", "execute_command", None, False, False),
+    ("redis.cluster", "ClusterPipeline", "execute", _PIPELINE, False, False),
+    # WATCH and commands run while watching in a cluster transaction; the instrumentor
+    # gives them no span, so this one opens its own.
+    ("redis.cluster", "TransactionStrategy", "_immediate_execute_command", None, False, True),
+    ("redis.asyncio", "Redis", "execute_command", None, True, False),
+    ("redis.asyncio.client", "Pipeline", "immediate_execute_command", None, True, False),
+    ("redis.asyncio.client", "Pipeline", "execute", _PIPELINE, True, False),
+    ("redis.asyncio.cluster", "RedisCluster", "execute_command", None, True, False),
+    ("redis.asyncio.cluster", "ClusterPipeline", "execute", _PIPELINE, True, False),
+    (
+        "redis.asyncio.cluster",
+        "TransactionStrategy",
+        "_immediate_execute_command",
+        None,
+        True,
+        True,
+    ),
 )
+# Clients RedisInstrumentor.instrument_client() can wrap (pipelines subclass Redis).
+_CLIENT_CLASSES = (
+    ("redis.client", "Redis"),
+    ("redis.asyncio.client", "Redis"),
+    ("redis.cluster", "RedisCluster"),
+    ("redis.asyncio.cluster", "RedisCluster"),
+    ("redis.multidb.client", "MultiDBClient"),
+    ("redis.asyncio.multidb.client", "MultiDBClient"),
+)
+_CLIENT_FLAG = "_is_instrumented_by_opentelemetry"
 
 _initialized = False
 _slow_ms = 100.0
+_tracer: Optional[trace.Tracer] = None
 _wrapped: list[tuple[Any, str]] = []
 _last_failure_log: dict[type, float] = {}
 _saved_instrument_client: Any = None
+# Set while a pipeline runs: a redirected cluster pipeline retries each command through
+# the client's execute_command, which belongs to the pipeline's record.
+_in_pipeline: ContextVar[bool] = ContextVar("observe_kit_redis_in_pipeline", default=False)
+_NO_SCOPE = contextlib.nullcontext()
 
 _Wrapper = Callable[[Callable[..., Any], Any, tuple[Any, ...], dict[str, Any]], Any]
 
@@ -149,37 +177,67 @@ def _record(
         pass
 
 
-def _sync_wrapper(label: Optional[str]) -> _Wrapper:
+@contextlib.contextmanager
+def _scope(label: Optional[str], args: tuple[Any, ...]) -> Any:
+    """Around a pipeline: its inner retries record nothing. Else: a span of our own."""
+    from opentelemetry.instrumentation.utils import (
+        is_instrumentation_enabled,
+        suppress_instrumentation,
+    )
+
+    if label == _PIPELINE:
+        token = _in_pipeline.set(True)
+        try:
+            with suppress_instrumentation():  # no instrumentor span for the retries either
+                yield
+        finally:
+            _in_pipeline.reset(token)
+    elif _tracer is not None and is_instrumentation_enabled():
+        name = command_label(args[0] if args else None)
+        with _tracer.start_as_current_span(name, kind=trace.SpanKind.CLIENT) as span:
+            span.set_attribute("db.system", "redis")
+            yield
+    else:
+        yield
+
+
+def _sync_wrapper(label: Optional[str], own_span: bool) -> _Wrapper:
     def wrapper(
         wrapped: Callable[..., Any], instance: Any, args: tuple[Any, ...], kwargs: dict[str, Any]
     ) -> Any:
-        start = time.perf_counter()
-        try:
-            result = wrapped(*args, **kwargs)
-        except Exception as error:
-            _record(label, args, time.perf_counter() - start, error)
-            raise
-        _record(label, args, time.perf_counter() - start, None)
-        return result
+        if _in_pipeline.get():
+            return wrapped(*args, **kwargs)
+        with _scope(label, args) if label or own_span else _NO_SCOPE:
+            start = time.perf_counter()
+            try:
+                result = wrapped(*args, **kwargs)
+            except Exception as error:
+                _record(label, args, time.perf_counter() - start, error)
+                raise
+            _record(label, args, time.perf_counter() - start, None)
+            return result
 
     return wrapper
 
 
-def _async_wrapper(label: Optional[str]) -> _Wrapper:
+def _async_wrapper(label: Optional[str], own_span: bool) -> _Wrapper:
     async def wrapper(
         wrapped: Callable[..., Awaitable[Any]],
         instance: Any,
         args: tuple[Any, ...],
         kwargs: dict[str, Any],
     ) -> Any:
-        start = time.perf_counter()
-        try:
-            result = await wrapped(*args, **kwargs)
-        except Exception as error:
-            _record(label, args, time.perf_counter() - start, error)
-            raise
-        _record(label, args, time.perf_counter() - start, None)
-        return result
+        if _in_pipeline.get():
+            return await wrapped(*args, **kwargs)
+        with _scope(label, args) if label or own_span else _NO_SCOPE:
+            start = time.perf_counter()
+            try:
+                result = await wrapped(*args, **kwargs)
+            except Exception as error:
+                _record(label, args, time.perf_counter() - start, error)
+                raise
+            _record(label, args, time.perf_counter() - start, None)
+            return result
 
     return wrapper
 
@@ -187,13 +245,13 @@ def _async_wrapper(label: Optional[str]) -> _Wrapper:
 def _wrap_commands() -> None:
     from wrapt import wrap_function_wrapper
 
-    for module, cls, method, label, is_async in _TARGETS:
+    for module, cls, method, label, is_async, own_span in _TARGETS:
         try:
             owner = getattr(importlib.import_module(module), cls)
             getattr(owner, method)
         except (ImportError, AttributeError):
             continue  # not in this redis-py version
-        wrapper = (_async_wrapper if is_async else _sync_wrapper)(label)
+        wrapper = (_async_wrapper if is_async else _sync_wrapper)(label, own_span)
         wrap_function_wrapper(owner, method, wrapper)
         _wrapped.append((owner, method))
 
@@ -266,66 +324,68 @@ def _strip_otel_layers(owner: Any, method: str) -> int:
     return removed
 
 
-# Redis clients and pipelines that RedisInstrumentor.instrument_client() can wrap.
-_CLIENT_CLASSES = (
-    ("redis", "Redis"),
-    ("redis.asyncio", "Redis"),
-    ("redis.cluster", "RedisCluster"),
-    ("redis.asyncio.cluster", "RedisCluster"),
-    ("redis.asyncio.cluster", "ClusterPipeline"),
-)
-_CLIENT_METHODS = ("execute_command", "pipeline", "execute", "immediate_execute_command")
+def _instrumented_client(obj: Any) -> bool:
+    """Whether ``instrument_client()`` layers are still on this client.
 
-
-def _strip_client(client: Any) -> bool:
-    """Remove ``instrument_client()`` layers from one client or pipeline."""
-    removed = 0
-    attrs = vars(client)
-    for method in _CLIENT_METHODS:
-        if method not in attrs:
-            continue
-        removed += _strip_otel_layers(client, method)
-        left = attrs.get(method)
-        if inspect.ismethod(left) and left.__self__ is client:  # nothing else on top
-            delattr(client, method)  # back to the class, where init_redis's layers are
-    if removed and "_is_instrumented_by_opentelemetry" in attrs:
-        attrs["_is_instrumented_by_opentelemetry"] = False  # uninstrument_client: no-op
-    return removed > 0
-
-
-def _replace_client_instrumentation() -> None:
-    """Strip ``instrument_client()`` from existing clients; make later calls do nothing.
-
-    Clients are found with one ``gc.get_objects()`` scan, matched on their type only, so
-    no other object is evaluated. Objects frozen with ``gc.freeze()`` are not seen.
+    ``uninstrument_client()`` leaves the flag set but puts plain bound methods back, so a
+    client is counted only while one of its own attributes is something else.
     """
+    attrs = vars(obj)
+    if not attrs.get(_CLIENT_FLAG):
+        return False
+    for method in ("execute_command", "pipeline"):
+        if method in attrs and type(attrs[method]) is not types.MethodType:
+            return True
+    return False
+
+
+def _find_instrumented_client(classes: tuple[type, ...]) -> bool:
+    is_client: dict[type, bool] = {}  # issubclass on these Protocol classes is slow
+    for obj in gc.get_objects():
+        kind = type(obj)
+        if kind not in is_client:
+            is_client[kind] = issubclass(kind, classes)
+        if is_client[kind] and _instrumented_client(obj):
+            return True
+    return False
+
+
+def _check_client_instrumentation() -> None:
+    """Refuse to start while a client carries ``instrument_client()`` instrumentation.
+
+    ``gc.get_objects()`` is scanned and matched on type only, so no other object is
+    evaluated. Objects frozen with ``gc.freeze()`` are not seen. Changes nothing.
+    """
+    classes = []
+    for module, name in _CLIENT_CLASSES:
+        cls = getattr(sys.modules.get(module), name, None)  # not imported: no instances
+        if isinstance(cls, type):
+            classes.append(cls)
+    try:
+        hit = _find_instrumented_client(tuple(classes))
+        if hit:
+            gc.collect()  # a dropped client can wait for the cycle collector
+            hit = _find_instrumented_client(tuple(classes))
+    except Exception as error:
+        logger.warning(
+            "init_redis could not check Redis clients for "
+            "RedisInstrumentor().instrument_client() (%s); a client instrumented that way "
+            "keeps its own spans",
+            type(error).__name__,
+        )
+        return
+    if hit:
+        raise ConfigurationError(
+            "A Redis client is instrumented with RedisInstrumentor().instrument_client(). "
+            "Remove that call, or create the client after init_redis(): init_redis "
+            "instruments every Redis client."
+        )
+
+
+def _disable_instrument_client() -> None:
     from opentelemetry.instrumentation.redis import RedisInstrumentor
 
     global _saved_instrument_client
-    types_: list[type] = []
-    for module, name in _CLIENT_CLASSES:
-        try:
-            types_.append(getattr(importlib.import_module(module), name))
-        except (ImportError, AttributeError):
-            continue
-    found = tuple(types_)
-    count = 0
-    is_client: dict[type, bool] = {}  # issubclass on these Protocol classes is slow
-    for obj in gc.get_objects():
-        try:
-            kind = type(obj)
-            if kind not in is_client:
-                is_client[kind] = issubclass(kind, found)
-            if is_client[kind] and _strip_client(obj):
-                count += 1
-        except Exception:
-            continue
-    if count:
-        logger.warning(
-            "init_redis removed per-client OpenTelemetry Redis instrumentation from %d "
-            "client(s); their commands use init_redis instrumentation",
-            count,
-        )
     if _saved_instrument_client is None:
         _saved_instrument_client = vars(RedisInstrumentor)["instrument_client"]
         RedisInstrumentor.instrument_client = staticmethod(_skip_instrument_client)  # type: ignore[method-assign]
@@ -348,13 +408,14 @@ def init_redis(
 
     A failed command records the exception type only. Commands taking ``slow_ms`` or
     longer log ``redis command slow`` (blocking commands excepted); failures log
-    ``redis command failed`` at most once per exception type per 10 seconds. Redis
-    instrumentation set up earlier is replaced. With ``tracer_provider=None`` the global
-    provider is used.
+    ``redis command failed`` at most once per exception type per 10 seconds.
+    ``RedisInstrumentor().instrument()`` set up earlier is replaced. With
+    ``tracer_provider=None`` the global provider is used.
 
-    Raises ``ConfigurationError`` if the extra is missing.
+    Raises ``ConfigurationError`` if the extra is missing, or, before changing anything,
+    if a client is instrumented with ``RedisInstrumentor().instrument_client()``.
     """
-    global _initialized, _slow_ms
+    global _initialized, _slow_ms, _tracer
     if _initialized:
         return
     if slow_ms < 0:
@@ -367,35 +428,36 @@ def init_redis(
         raise ConfigurationError(
             "Redis tracing needs the extra: install django-observe-kit[redis]."
         ) from error
+    _check_client_instrumentation()  # before anything is changed
 
     instrumentor = RedisInstrumentor()
     if instrumentor.is_instrumented_by_opentelemetry:
         instrumentor.uninstrument()
-    for module, cls, method, _, _ in _TARGETS:
+    for module, cls, method, *_ in _TARGETS:
         try:
             _strip_otel_layers(getattr(importlib.import_module(module), cls), method)
         except Exception:  # never fail init over this; a missing target is fine too
             continue
     _slow_ms = slow_ms
+    provider = SafeTracerProvider(tracer_provider, _rewrite)
+    _tracer = provider.get_tracer(__name__)
     try:
         # Wrapped before the instrumentor, so ours runs inside its span.
         _wrap_commands()
-        instrumentor.instrument(tracer_provider=SafeTracerProvider(tracer_provider, _rewrite))
+        instrumentor.instrument(tracer_provider=provider)
     except Exception:
         _unwrap_commands()
         raise
-    try:
-        _replace_client_instrumentation()
-    except Exception:  # never fail init over this
-        pass
+    _disable_instrument_client()
     set_key_prefix_enabled(key_prefix)
     _initialized = True
 
 
 def _reset_for_tests() -> None:
-    global _initialized, _slow_ms, _saved_instrument_client
+    global _initialized, _slow_ms, _saved_instrument_client, _tracer
     _initialized = False
     _slow_ms = 100.0
+    _tracer = None
     _last_failure_log.clear()
     set_key_prefix_enabled(False)
     try:

@@ -45,10 +45,14 @@ up earlier with `RedisInstrumentor().instrument()`, also when another library, s
 Sentry, patched Redis after it. A wrapper your application placed directly on top of
 that earlier instrumentation is removed with it.
 
-Per-client instrumentation from `RedisInstrumentor().instrument_client(client)` is
-replaced too: `init_redis()` removes it from the clients and pipelines that exist at
-that moment, and later `instrument_client()` calls do nothing. Both log a WARNING on
-`observe_kit.redis`.
+`init_redis()` does not replace per-client instrumentation from
+`RedisInstrumentor().instrument_client(client)`. If a client instrumented that way still
+exists, `init_redis()` raises `ConfigurationError` before changing anything: remove the
+`instrument_client()` call, or create the client after `init_redis()`, then call
+`init_redis()` again. The clients are found by one scan of the objects Python's garbage
+collector tracks, matched on their type only; no client is changed. If the scan itself
+fails, `init_redis()` logs a WARNING on `observe_kit.redis` and goes on. After
+`init_redis()`, `RedisInstrumentor.instrument_client()` does nothing and logs a WARNING.
 
 ## Spans
 
@@ -64,6 +68,11 @@ has an error status and an `error.type` with the exception class name, for examp
 `ConnectionError`. Your code receives the exception unchanged. Arguments, search
 queries and the exception message are not recorded on the span.
 
+In a cluster transaction pipeline (`pipeline(transaction=True)` on a cluster client),
+`WATCH` and the commands run while watching each get a span with `db.system` set to
+`redis`. Other cluster command spans come from OpenTelemetry's Redis instrumentation and
+carry no `db.system` or server address attribute.
+
 ## Metrics
 
 Both appear on `/metrics`.
@@ -74,7 +83,8 @@ Both appear on `/metrics`.
 | `redis_command_duration_seconds` | `command` |
 
 `command` is the command name described under Spans, or `PIPELINE` for a pipeline
-(counted once, not once per queued command). A first word that does not look like a
+(counted once, not once per queued command, also when a cluster redirects commands with
+`MOVED` or `ASK` and redis-py sends them again one by one). A first word that does not look like a
 command name is labelled `_OTHER`. At most 200 distinct `command` values are kept per
 process; later new values share one overflow label.
 
@@ -140,15 +150,20 @@ future Sentry SDK that writes Redis data elsewhere would need a new test and rul
 
 ## Not covered
 
-- Per-client instrumentation that `init_redis()` cannot reach: clients are found by
-  scanning the objects Python's garbage collector tracks, so a client frozen with
-  `gc.freeze()` before `init_redis()` keeps its earlier `instrument_client()`
-  instrumentation, which records exception messages, and `init_redis()` records
-  nothing for it. A client instrumented after `init_redis()` through a reference to
-  `instrument_client()` saved before it also keeps that instrumentation. When another
-  library wrapped a client's method on top of `instrument_client()`, the OpenTelemetry
-  layer is removed and the other wrapper kept; commands through that wrapper then get
-  no span or metric from `init_redis()`.
+- Per-client instrumentation the startup check cannot see. Such a client keeps the
+  earlier instrumentation, which records exception messages, and `init_redis()` records
+  nothing for it:
+  - a client frozen with `gc.freeze()` before `init_redis()`, because frozen objects are
+    not scanned;
+  - a pipeline kept from an instrumented client after that client is gone, because
+    only clients carry the instrumentation flag;
+  - a client instrumented after `init_redis()` through a reference to
+    `instrument_client()` saved before it.
+- A client on which `RedisInstrumentor().uninstrument_client()` was called before
+  `init_redis()` keeps the methods from before `init_redis()`, so its commands get no
+  span, metric or log line. If `RedisInstrumentor().instrument()` was also active, the
+  client keeps that layer and `init_redis()` raises `ConfigurationError`. Create the
+  client after `init_redis()` instead.
 - Pub/sub: commands sent through `client.pubsub()` (`SUBSCRIBE`, `PSUBSCRIBE` and the
   like) get no span, metric or log line.
 - Server health: use [redis_exporter](https://github.com/oliver006/redis_exporter) for
