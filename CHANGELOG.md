@@ -6,7 +6,7 @@ All notable changes to this project will be documented in this file.
 
 ### Added
 
-- Redis support: `init_redis()` traces, measures and logs Redis commands. Install with `django-observe-kit[redis]`. See [Redis tracing](https://github.com/wiphoo/django-observe-kit/blob/main/docs/redis.md).
+- Redis support: `init_redis()` traces, measures and logs Redis commands. Install with `django-observe-kit[redis]`. See [Redis tracing](https://github.com/wiphoo/django-observe-kit/blob/main/docs/redis.md). It replaces OpenTelemetry Redis instrumentation set up earlier, including per-client instrumentation from `RedisInstrumentor().instrument_client()`.
 
 ### Changed
 

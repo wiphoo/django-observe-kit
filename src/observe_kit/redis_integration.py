@@ -3,7 +3,9 @@
 Needs the ``django-observe-kit[redis]`` extra.
 """
 
+import gc
 import importlib
+import inspect
 import logging
 import re
 import time
@@ -76,7 +78,7 @@ _initialized = False
 _slow_ms = 100.0
 _wrapped: list[tuple[Any, str]] = []
 _last_failure_log: dict[type, float] = {}
-_per_instance_warned = False
+_saved_instrument_client: Any = None
 
 _Wrapper = Callable[[Callable[..., Any], Any, tuple[Any, ...], dict[str, Any]], Any]
 
@@ -114,37 +116,11 @@ def _rewrite(key: str, value: Any) -> Any:
     return value
 
 
-def _check_per_instance(instance: Any, method: str) -> None:
-    """Warn once when a client carries its own OpenTelemetry layer (``instrument_client``).
-
-    That layer uses the raw tracer, so it is not made safe here. Only a client instrumented
-    after ``init_redis()`` reaches this wrapper; one instrumented before bypasses it.
-    """
-    global _per_instance_warned
-    try:
-        layer = getattr(instance, "__dict__", {}).get(method)
-    except Exception:
-        return
-    if _is_otel_layer(layer):
-        _per_instance_warned = True
-        logger.warning(
-            "a per-instance OpenTelemetry Redis layer is installed on this client; "
-            "it is not made safe by init_redis"
-        )
-
-
 def _record(
-    label: Optional[str],
-    args: tuple[Any, ...],
-    seconds: float,
-    error: Optional[Exception],
-    instance: Any = None,
-    method: str = "",
+    label: Optional[str], args: tuple[Any, ...], seconds: float, error: Optional[Exception]
 ) -> None:
     """Metrics and logs for one call. Never raises: bookkeeping must not break the call."""
     try:
-        if not _per_instance_warned:
-            _check_per_instance(instance, method)
         failed = False
         if error is not None:
             from redis.exceptions import WatchError
@@ -173,7 +149,7 @@ def _record(
         pass
 
 
-def _sync_wrapper(label: Optional[str], method: str) -> _Wrapper:
+def _sync_wrapper(label: Optional[str]) -> _Wrapper:
     def wrapper(
         wrapped: Callable[..., Any], instance: Any, args: tuple[Any, ...], kwargs: dict[str, Any]
     ) -> Any:
@@ -181,15 +157,15 @@ def _sync_wrapper(label: Optional[str], method: str) -> _Wrapper:
         try:
             result = wrapped(*args, **kwargs)
         except Exception as error:
-            _record(label, args, time.perf_counter() - start, error, instance, method)
+            _record(label, args, time.perf_counter() - start, error)
             raise
-        _record(label, args, time.perf_counter() - start, None, instance, method)
+        _record(label, args, time.perf_counter() - start, None)
         return result
 
     return wrapper
 
 
-def _async_wrapper(label: Optional[str], method: str) -> _Wrapper:
+def _async_wrapper(label: Optional[str]) -> _Wrapper:
     async def wrapper(
         wrapped: Callable[..., Awaitable[Any]],
         instance: Any,
@@ -200,9 +176,9 @@ def _async_wrapper(label: Optional[str], method: str) -> _Wrapper:
         try:
             result = await wrapped(*args, **kwargs)
         except Exception as error:
-            _record(label, args, time.perf_counter() - start, error, instance, method)
+            _record(label, args, time.perf_counter() - start, error)
             raise
-        _record(label, args, time.perf_counter() - start, None, instance, method)
+        _record(label, args, time.perf_counter() - start, None)
         return result
 
     return wrapper
@@ -217,7 +193,7 @@ def _wrap_commands() -> None:
             getattr(owner, method)
         except (ImportError, AttributeError):
             continue  # not in this redis-py version
-        wrapper = (_async_wrapper if is_async else _sync_wrapper)(label, method)
+        wrapper = (_async_wrapper if is_async else _sync_wrapper)(label)
         wrap_function_wrapper(owner, method, wrapper)
         _wrapped.append((owner, method))
 
@@ -251,7 +227,7 @@ def _is_otel_layer(obj: Any) -> bool:
     return str(module).startswith("opentelemetry.instrumentation.redis")
 
 
-def _strip_otel_layers(owner: Any, method: str) -> None:
+def _strip_otel_layers(owner: Any, method: str) -> int:
     """Remove OpenTelemetry Redis layers that ``uninstrument()`` could not reach.
 
     ``uninstrument()`` only removes a layer that is outermost. When another library (for
@@ -259,10 +235,12 @@ def _strip_otel_layers(owner: Any, method: str) -> None:
     layer stays inside that patch. It is found through wrapt function wrappers and closure
     cells and spliced out of whatever holds it.
     """
+    removed = 0
     if method not in vars(owner):
-        return
+        return removed
     while _is_otel_layer(vars(owner)[method]):
         setattr(owner, method, vars(owner)[method].__wrapped__)
+        removed += 1
     stack: list[Any] = [vars(owner)[method]]
     seen: set[int] = set()
     while stack:
@@ -273,6 +251,7 @@ def _strip_otel_layers(owner: Any, method: str) -> None:
         if _wrapper_of(func) is not None:
             while _is_otel_layer(func.__wrapped__):
                 func.__wrapped__ = func.__wrapped__.__wrapped__
+                removed += 1
             stack.append(func.__wrapped__)
         elif type(func) is types.FunctionType:
             for cell in func.__closure__ or ():
@@ -282,7 +261,81 @@ def _strip_otel_layers(owner: Any, method: str) -> None:
                     continue
                 while _is_otel_layer(inner):
                     cell.cell_contents = inner = inner.__wrapped__
+                    removed += 1
                 stack.append(inner)
+    return removed
+
+
+# Redis clients and pipelines that RedisInstrumentor.instrument_client() can wrap.
+_CLIENT_CLASSES = (
+    ("redis", "Redis"),
+    ("redis.asyncio", "Redis"),
+    ("redis.cluster", "RedisCluster"),
+    ("redis.asyncio.cluster", "RedisCluster"),
+    ("redis.asyncio.cluster", "ClusterPipeline"),
+)
+_CLIENT_METHODS = ("execute_command", "pipeline", "execute", "immediate_execute_command")
+
+
+def _strip_client(client: Any) -> bool:
+    """Remove ``instrument_client()`` layers from one client or pipeline."""
+    removed = 0
+    attrs = vars(client)
+    for method in _CLIENT_METHODS:
+        if method not in attrs:
+            continue
+        removed += _strip_otel_layers(client, method)
+        left = attrs.get(method)
+        if inspect.ismethod(left) and left.__self__ is client:  # nothing else on top
+            delattr(client, method)  # back to the class, where init_redis's layers are
+    if removed and "_is_instrumented_by_opentelemetry" in attrs:
+        attrs["_is_instrumented_by_opentelemetry"] = False  # uninstrument_client: no-op
+    return removed > 0
+
+
+def _replace_client_instrumentation() -> None:
+    """Strip ``instrument_client()`` from existing clients; make later calls do nothing.
+
+    Clients are found with one ``gc.get_objects()`` scan, matched on their type only, so
+    no other object is evaluated. Objects frozen with ``gc.freeze()`` are not seen.
+    """
+    from opentelemetry.instrumentation.redis import RedisInstrumentor
+
+    global _saved_instrument_client
+    types_: list[type] = []
+    for module, name in _CLIENT_CLASSES:
+        try:
+            types_.append(getattr(importlib.import_module(module), name))
+        except (ImportError, AttributeError):
+            continue
+    found = tuple(types_)
+    count = 0
+    is_client: dict[type, bool] = {}  # issubclass on these Protocol classes is slow
+    for obj in gc.get_objects():
+        try:
+            kind = type(obj)
+            if kind not in is_client:
+                is_client[kind] = issubclass(kind, found)
+            if is_client[kind] and _strip_client(obj):
+                count += 1
+        except Exception:
+            continue
+    if count:
+        logger.warning(
+            "init_redis removed per-client OpenTelemetry Redis instrumentation from %d "
+            "client(s); their commands use init_redis instrumentation",
+            count,
+        )
+    if _saved_instrument_client is None:
+        _saved_instrument_client = vars(RedisInstrumentor)["instrument_client"]
+        RedisInstrumentor.instrument_client = staticmethod(_skip_instrument_client)  # type: ignore[method-assign]
+
+
+def _skip_instrument_client(*args: Any, **kwargs: Any) -> None:
+    logger.warning(
+        "RedisInstrumentor.instrument_client() does nothing after init_redis(); "
+        "init_redis already instruments every Redis client"
+    )
 
 
 def init_redis(
@@ -331,14 +384,17 @@ def init_redis(
     except Exception:
         _unwrap_commands()
         raise
+    try:
+        _replace_client_instrumentation()
+    except Exception:  # never fail init over this
+        pass
     set_key_prefix_enabled(key_prefix)
     _initialized = True
 
 
 def _reset_for_tests() -> None:
-    global _initialized, _slow_ms, _per_instance_warned
+    global _initialized, _slow_ms, _saved_instrument_client
     _initialized = False
-    _per_instance_warned = False
     _slow_ms = 100.0
     _last_failure_log.clear()
     set_key_prefix_enabled(False)
@@ -346,6 +402,9 @@ def _reset_for_tests() -> None:
         from opentelemetry.instrumentation.redis import RedisInstrumentor
     except ImportError:
         return
+    if _saved_instrument_client is not None:
+        RedisInstrumentor.instrument_client = _saved_instrument_client  # type: ignore[method-assign]
+        _saved_instrument_client = None
     instrumentor = RedisInstrumentor()
     if instrumentor.is_instrumented_by_opentelemetry:
         instrumentor.uninstrument()

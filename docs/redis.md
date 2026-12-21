@@ -45,6 +45,11 @@ up earlier with `RedisInstrumentor().instrument()`, also when another library, s
 Sentry, patched Redis after it. A wrapper your application placed directly on top of
 that earlier instrumentation is removed with it.
 
+Per-client instrumentation from `RedisInstrumentor().instrument_client(client)` is
+replaced too: `init_redis()` removes it from the clients and pipelines that exist at
+that moment, and later `instrument_client()` calls do nothing. Both log a WARNING on
+`observe_kit.redis`.
+
 ## Spans
 
 Each command gets a span named after the command, for example `SET` or `CONFIG GET`;
@@ -135,15 +140,17 @@ future Sentry SDK that writes Redis data elsewhere would need a new test and rul
 
 ## Not covered
 
-- Clients instrumented one by one with `RedisInstrumentor().instrument_client(client)`:
-  do not combine this with `init_redis()`. That per-client instrumentation is not
-  replaced, and it records exception messages. When such a client is instrumented after
-  `init_redis()`, the first call through it logs a WARNING once per process on
-  `observe_kit.redis`; a client instrumented before `init_redis()` gets no warning and
-  no metrics.
+- Per-client instrumentation that `init_redis()` cannot reach: clients are found by
+  scanning the objects Python's garbage collector tracks, so a client frozen with
+  `gc.freeze()` before `init_redis()` keeps its earlier `instrument_client()`
+  instrumentation, which records exception messages, and `init_redis()` records
+  nothing for it. A client instrumented after `init_redis()` through a reference to
+  `instrument_client()` saved before it also keeps that instrumentation. When another
+  library wrapped a client's method on top of `instrument_client()`, the OpenTelemetry
+  layer is removed and the other wrapper kept; commands through that wrapper then get
+  no span or metric from `init_redis()`.
 - Pub/sub: commands sent through `client.pubsub()` (`SUBSCRIBE`, `PSUBSCRIBE` and the
   like) get no span, metric or log line.
-
 - Server health: use [redis_exporter](https://github.com/oliver006/redis_exporter) for
   memory, evictions, replication and connected clients. This feature measures your
   application's calls, not the server.

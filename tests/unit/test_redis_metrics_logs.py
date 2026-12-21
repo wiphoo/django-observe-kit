@@ -322,28 +322,7 @@ def test_key_prefix_skipped_for_combined_command_string(caplog):
     assert normal_log.key_prefix == "session"
 
 
-def test_warns_once_about_per_instance_instrumentation(caplog):
-    from opentelemetry.instrumentation.redis import RedisInstrumentor
-
-    init_redis()
-    client = fakeredis.FakeRedis()
-    RedisInstrumentor().instrument_client(client)
-    try:
-        client.get("k:tok123")
-        client.get("k:tok123")
-        fakeredis.FakeRedis().get("k")
-    finally:
-        RedisInstrumentor().uninstrument_client(client)
-    (record,) = _records(caplog)
-    assert record.levelno == logging.WARNING
-    assert record.getMessage() == (
-        "a per-instance OpenTelemetry Redis layer is installed on this client; "
-        "it is not made safe by init_redis"
-    )
-    assert "tok123" not in str(record.__dict__)
-
-
-def test_plain_client_gives_no_per_instance_warning(caplog):
+def test_plain_clients_give_no_warning(caplog):
     init_redis()
     for _ in range(3):
         fakeredis.FakeRedis().get("k")
