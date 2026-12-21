@@ -205,3 +205,103 @@ def test_key_prefix_flag_set_and_reset():
     assert key_prefix_enabled()
     _reset_for_tests()
     assert not key_prefix_enabled()
+
+
+def _provider():
+    exporter = InMemorySpanExporter()
+    provider = TracerProvider()
+    provider.add_span_processor(SimpleSpanProcessor(exporter))
+    return provider, exporter
+
+
+def test_async_failed_command(caplog):
+    from opentelemetry.trace import StatusCode
+
+    provider, exporter = _provider()
+    init_redis(tracer_provider=provider)
+    before = _total("GET", "error")
+
+    async def run():
+        server = fakeredis.FakeServer()
+        server.connected = False
+        with pytest.raises(redis.ConnectionError):
+            await fakeredis.FakeAsyncRedis(server=server).get("k:tok123")
+
+    asyncio.run(run())
+    assert _total("GET", "error") == before + 1
+    (span,) = exporter.get_finished_spans()
+    assert span.status.status_code == StatusCode.ERROR
+    assert span.status.description == "ConnectionError"
+    assert span.events == ()
+    assert "tok123" not in span.to_json()
+    (record,) = _records(caplog)
+    assert (record.getMessage(), record.error) == ("redis command failed", "ConnectionError")
+
+
+def test_async_pipeline_counts_once():
+    init_redis()
+    pipelines, sets = _total("PIPELINE", "ok"), _total("SET", "ok")
+
+    async def run():
+        client = fakeredis.FakeAsyncRedis()
+        async with client.pipeline() as pipe:
+            pipe.set("a", "1")
+            pipe.set("b", "2")
+            await pipe.execute()
+        await client.aclose()
+
+    asyncio.run(run())
+    assert _total("PIPELINE", "ok") == pipelines + 1
+    assert _total("SET", "ok") == sets
+
+
+def test_cancelled_command_records_nothing(caplog):
+    init_redis(slow_ms=0)
+    ok, error, timed = _total("BLPOP", "ok"), _total("BLPOP", "error"), _timed("BLPOP")
+
+    async def run():
+        task = asyncio.ensure_future(fakeredis.FakeAsyncRedis().blpop("q", timeout=5))
+        await asyncio.sleep(0.05)
+        task.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await task
+
+    asyncio.run(run())
+    assert (_total("BLPOP", "ok"), _total("BLPOP", "error"), _timed("BLPOP")) == (ok, error, timed)
+    assert _records(caplog) == []
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        ("AUTH", "session:secret"),
+        ("HELLO", "3", "AUTH", "session:user", "session:secret"),
+        ("CONFIG", "GET", "session:x"),
+        ("EVAL", "session:x", "1", "session:abc"),
+    ],
+    ids=lambda command: command[0],
+)
+def test_key_prefix_never_recorded_for_non_key_commands(caplog, command):
+    provider, exporter = _provider()
+    init_redis(slow_ms=0, key_prefix=True, tracer_provider=provider)
+    try:
+        fakeredis.FakeRedis().execute_command(*command)
+    except redis.RedisError:
+        pass  # failed or slow: either way a log line is written
+    (span,) = exporter.get_finished_spans()
+    assert "redis.key_prefix" not in span.attributes
+    records = _records(caplog)
+    assert records
+    assert all(not hasattr(record, "key_prefix") for record in records)
+    assert "session" not in span.to_json() + str([r.__dict__ for r in records])
+
+
+def test_cluster_targets_are_wrapped():
+    cluster = pytest.importorskip("redis.cluster")
+    init_redis()
+    for owner, method in [
+        (cluster.RedisCluster, "execute_command"),
+        (cluster.ClusterPipeline, "execute"),
+    ]:
+        assert (owner, method) in integration._wrapped
+        assert hasattr(vars(owner)[method], "__wrapped__")

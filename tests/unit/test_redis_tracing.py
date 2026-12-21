@@ -104,6 +104,11 @@ def test_combined_command_string_records_command_only(provider, exporter):
         ("db.statement", "SET user\nsmith v", "SET ?\n? ?"),
         ("db.statement", "SET a\nsmith ?\nGET ?", "SET ?\n? ?\nGET ?"),
         ("db.statement", "OBJECT ? ?", "OBJECT ? ?"),
+        (
+            "db.statement",
+            "SET ? ?\nZUNIONSTORE ? ?\nlcs ? ?\njson.set ? ?\nJANE.DOE ?\nJSON.x-1 ?",
+            "SET ? ?\nZUNIONSTORE ? ?\nLCS ? ?\nJSON.SET ? ?\n? ?\n? ?",
+        ),
         ("db.statement", "GET ?\nconfig get ?", "GET ?\nCONFIG GET ?"),
     ],
 )
@@ -224,3 +229,22 @@ def test_strips_instrumentation_under_another_wrapt_wrapper(
     _failing_get()
     _assert_type_only(exporter)
     assert calls == ["GET"]
+
+
+def test_splice_works_with_pure_python_wrapt():
+    """Re-run the splice tests with wrapt's C extension off (PyPy, platforms without wheels)."""
+    import os
+    import subprocess
+
+    code = (
+        "import sys, wrapt, pytest\n"
+        "assert 'wrapt._wrappers' not in sys.modules, 'wrapt C extension still loaded'\n"
+        "sys.exit(pytest.main([sys.argv[1], '-q', '-p', 'no:cacheprovider', '--no-cov',\n"
+        "    '-k', 'behind_sentry_patch or under_another_wrapt_wrapper']))\n"
+    )
+    env = {**os.environ, "WRAPT_DISABLE_EXTENSIONS": "1"}
+    result = subprocess.run(
+        [sys.executable, "-c", code, __file__], env=env, capture_output=True, text=True
+    )
+    assert result.returncode == 0, result.stdout[-3000:] + result.stderr[-3000:]
+    assert "2 passed" in result.stdout

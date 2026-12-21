@@ -10,6 +10,8 @@ _F = "[Filtered]"
 _PIPELINE = "redis.pipeline.execute"
 _KEY_FIELDS = ("redis.key", "db.redis.key")
 _TEXT_FIELDS = ("db.query.text",)
+# Sentry copies the first argument as given here: ``SET usersmith v`` for a combined string.
+_COMMAND_FIELDS = ("redis.command", "db.operation")
 
 
 def _key(value: Any, command: str) -> Any:
@@ -50,6 +52,9 @@ def _scrub_mapping(m: Dict[str, Any], command: str) -> None:
     for name in _TEXT_FIELDS:
         if name in m:
             m[name] = _command_text(m[name])
+    for name in _COMMAND_FIELDS:
+        if name in m:
+            m[name] = command_label(m[name]) if isinstance(m[name], str) else _F
     if "cache.key" in m:
         m["cache.key"] = _key(m["cache.key"], command)
     if "redis.commands" in m:
@@ -91,10 +96,17 @@ def _items(container: Any) -> Iterable[Any]:
 
 
 def scrub_redis_data(event: Dict[str, Any]) -> None:
-    """Drop key names from Redis breadcrumbs and spans, in place. Never raises."""
+    """Drop key names from Redis breadcrumbs and spans, in place. Never raises.
+
+    Spans include ``contexts.trace``: a Redis call that raised leaves its span current, so
+    the error event carries it there.
+    """
+    contexts = event.get("contexts")
+    trace = contexts.get("trace") if isinstance(contexts, dict) else None
     groups: List[Any] = [
         (_items(event.get("breadcrumbs")), True),
         (_items(event.get("spans")), False),
+        ([trace] if isinstance(trace, dict) else [], False),
     ]
     for items, crumb in groups:
         for item in items:

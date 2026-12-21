@@ -102,7 +102,80 @@ def test_odd_shapes_do_not_raise(event: Dict[str, Any]) -> None:
     scrub_event(event)
 
 
-def test_real_sdk_events_carry_no_key() -> None:
+@pytest.fixture
+def isolated_sentry() -> Any:
+    """Keep this test's Sentry client, breadcrumbs and scope out of later tests."""
+    import sentry_sdk
+
+    scope = sentry_sdk.get_global_scope()
+    client = scope.client
+    with sentry_sdk.isolation_scope():
+        yield
+    scope.set_client(client)
+
+
+def _capture_into(payloads: List[Any]) -> None:
+    import sentry_sdk
+    from sentry_sdk.transport import Transport
+
+    class Capture(Transport):
+        def capture_envelope(self, envelope: Any) -> None:
+            payloads.extend(i.payload.json for i in envelope.items)
+
+    sentry_sdk.get_client().transport = Capture({})  # type: ignore[arg-type]
+
+
+@pytest.mark.parametrize("level", ["BASIC", "SENSITIVE"])
+def test_failed_command_event_carries_no_key(level: str, isolated_sentry: None) -> None:
+    import fakeredis
+    import redis
+    import sentry_sdk
+
+    from observe_kit.pii_rules import PiiLevel
+    from observe_kit.sentry.config import init_sentry
+
+    key = "-".join(["list", "jane", "4711"])  # built at run time: not in the source context
+    combined = " ".join(["SET", "user" + "smith", "v"])
+    payloads: List[Any] = []
+    init_sentry(
+        dsn="https://k@o1.ingest.sentry.io/1",
+        environment="test",
+        traces_sample_rate=1.0,
+        pii_level=PiiLevel(level),
+    )
+    _capture_into(payloads)
+    client = fakeredis.FakeRedis()
+    client.lpush(key, "x")
+    with sentry_sdk.start_transaction(name="t"):
+        client.execute_command(combined)
+        try:
+            client.get(key)  # WRONGTYPE: the span stays open and becomes contexts.trace
+        except redis.ResponseError:
+            sentry_sdk.capture_exception()
+    sentry_sdk.flush()
+    sentry_sdk.get_client().close()
+
+    (error,) = [p for p in payloads if isinstance(p, dict) and p.get("exception")]
+    assert error["contexts"]["trace"]["op"] == "db.redis"
+    dumped = json.dumps(payloads, default=str)
+    assert "jane-4711" not in dumped
+    assert "usersmith" not in dumped
+
+
+def test_command_fields_keep_the_command_only() -> None:
+    crumb = {
+        "category": "redis",
+        "message": "SET usersmith v",
+        "data": {"redis.command": "SET usersmith v", "db.operation": ["x"]},
+    }
+    span = {"op": "db.redis", "description": "SET usersmith v", "tags": dict(crumb["data"])}
+    event = {"breadcrumbs": {"values": [crumb]}, "spans": [span]}
+    scrub_event(event)
+    for data in (crumb["data"], span["tags"]):
+        assert data == {"redis.command": "SET", "db.operation": "[Filtered]"}
+
+
+def test_real_sdk_events_carry_no_key(isolated_sentry: None) -> None:
     import fakeredis
     import sentry_sdk
     from sentry_sdk.transport import Transport

@@ -4,8 +4,8 @@ Needs the ``django-observe-kit[redis]`` extra.
 """
 
 import importlib
-import inspect
 import logging
+import re
 import time
 import types
 from typing import Any, Awaitable, Callable, Optional
@@ -48,9 +48,12 @@ _KNOWN_COMMANDS = (
         "ZPOPMIN ZPOPMAX ZMSCORE ZRANDMEMBER XACK XDEL XTRIM XREVRANGE XCLAIM XAUTOCLAIM "
         "XPENDING EXPIREAT PEXPIREAT EXPIRETIME DUMP RESTORE COPY MOVE SORT TOUCH PFADD "
         "PFCOUNT PFMERGE GEOADD GEODIST GEOPOS GEOSEARCH SETBIT GETBIT BITCOUNT BITPOS BITOP "
-        "BITFIELD".split()
+        "BITFIELD ZUNIONSTORE ZINTERSTORE ZDIFFSTORE ZUNION ZINTER ZDIFF LCS SUBSCRIBE "
+        "PSUBSCRIBE UNSUBSCRIBE PUNSUBSCRIBE SSUBSCRIBE SUNSUBSCRIBE".split()
     )
 )
+# Module commands such as ``JSON.SET``, for known module prefixes only.
+_MODULE_COMMAND = re.compile(r"(?:BF|CF|CMS|FT|GRAPH|JSON|TDIGEST|TOPK|TS)\.[A-Z]{1,24}")
 _SPAN_NAMES = frozenset({"redis", "redis.search", "redis.create_index"})
 _STATEMENTS = frozenset({"db.statement", "db.query.text"})
 _FAILURE_LOG_INTERVAL = 10.0
@@ -77,6 +80,10 @@ _last_failure_log: dict[type, float] = {}
 _Wrapper = Callable[[Callable[..., Any], Any, tuple[Any, ...], dict[str, Any]], Any]
 
 
+def _known_command(word: str) -> bool:
+    return word in _KNOWN_COMMANDS or _MODULE_COMMAND.fullmatch(word) is not None
+
+
 def _statement(text: str) -> str:
     """``SET usersmith v`` -> ``SET ? ?``; one line per pipelined command.
 
@@ -86,7 +93,7 @@ def _statement(text: str) -> str:
     lines = []
     for index, line in enumerate(text.split("\n")):
         words = line.split()
-        if words and (index == 0 or words[0].upper() in _KNOWN_COMMANDS):
+        if words and (index == 0 or _known_command(words[0].upper())):
             label = command_label(line)
             used = 1 if label == "_OTHER" else len(label.split())
             lines.append(label + " ?" * (len(words) - used))
@@ -194,22 +201,26 @@ def _unwrap_commands() -> None:
         unwrap(*_wrapped.pop())
 
 
-def _function_wrapper(obj: Any) -> bool:
-    """A wrapt function wrapper, checked on its type so lazy objects are not evaluated."""
+def _wrapper_of(obj: Any) -> Any:
+    """The wrapper function of a wrapt function wrapper, else ``None``.
+
+    The type is checked first, so lazy objects are not evaluated. A wrapt proxy does not
+    forward ``_self_*`` names to the wrapped object, so reading it is safe with both the
+    compiled and the pure-Python wrapt.
+    """
     import wrapt
 
-    proxy_type = getattr(wrapt, "BaseObjectProxy", wrapt.ObjectProxy)
-    return issubclass(type(obj), proxy_type) and (
-        inspect.getattr_static(type(obj), "_self_wrapper", None) is not None
-    )
+    if not issubclass(type(obj), getattr(wrapt, "BaseObjectProxy", wrapt.ObjectProxy)):
+        return None
+    try:
+        return obj._self_wrapper
+    except AttributeError:
+        return None
 
 
 def _is_otel_layer(obj: Any) -> bool:
-    if not _function_wrapper(obj):
-        return False
-    return str(getattr(obj._self_wrapper, "__module__", "")).startswith(
-        "opentelemetry.instrumentation.redis"
-    )
+    module = getattr(_wrapper_of(obj), "__module__", None)
+    return str(module).startswith("opentelemetry.instrumentation.redis")
 
 
 def _strip_otel_layers(owner: Any, method: str) -> None:
@@ -231,7 +242,7 @@ def _strip_otel_layers(owner: Any, method: str) -> None:
         if id(func) in seen:
             continue
         seen.add(id(func))
-        if _function_wrapper(func):
+        if _wrapper_of(func) is not None:
             while _is_otel_layer(func.__wrapped__):
                 func.__wrapped__ = func.__wrapped__.__wrapped__
             stack.append(func.__wrapped__)
