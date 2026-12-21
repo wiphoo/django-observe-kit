@@ -68,6 +68,7 @@ from ..pii_rules import (
 )
 from ..pii_rules import _is_pair_list as _pii_is_pair_list
 from ..pii_rules import is_databag_key as _pii_is_databag_key
+from .redis_data import scrub_redis_data
 from .scrub.bare_credentials import redact_bare_credentials
 from .scrub.constants import REDACTED
 from .scrub.decode import bounded_unquote as _bounded_unquote
@@ -3196,6 +3197,8 @@ def scrub_event(
     """
     if level == PiiLevel.NONE:
         return event
+
+    scrub_redis_data(event)
 
     # Sentry serializes bytes/bytearray leaves to strings *after* before_send, so
     # decode them up front — otherwise a byte-valued leaf bypasses every

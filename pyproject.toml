@@ -126,6 +126,8 @@ dev = [
     "wagtail>=7.4.3",
     "opentelemetry-instrumentation-psycopg>=0.66b2",
     "opentelemetry-instrumentation-psycopg2>=0.66b2",
+    "redis>=5.0",
+    "fakeredis>=2.20",
 ]
 
 [tool.mypy]

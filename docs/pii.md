@@ -188,6 +188,10 @@ At any Sentry level above `NONE`, in what you attach with `set_extra`, `set_cont
 
 Event fields other than the ones listed above are not redacted by name, and attachments are sent as given. Remove secrets before you attach data. Adding an exact name to `EXTRA_DROP_HEADERS` extends removal to that name (for every sink). A log call's `extra` gets the [log rules](#log-data-in-sentry) first.
 
+## Redis
+
+Sentry's Redis integration puts key names in breadcrumbs (`category` `redis`), in `db.redis` spans (description, `redis.key`, `db.redis.key`, `db.query.text` and `redis.commands`) and in `cache.*` spans (description and `cache.key`). `scrub_event` replaces them with `[Filtered]` at every PII level except `NONE`: `SET 'session:abc' [Filtered]` becomes `SET [Filtered]`. When the Redis key prefix is switched on, the plain-word prefix stays (`SET session:[Filtered]`). Values of an unexpected type in these fields also become `[Filtered]`.
+
 ## Sentry metrics and logs are disabled
 
 `init_sentry()` drops every Sentry metric (`sentry_sdk.metrics.*`) and Sentry log (`sentry_sdk.logger.*`, and the SDK's log capture) before it is sent. Neither is an event, so `before_send` never sees them and their names, bodies and attributes would reach Sentry unscrubbed. This applies at every PII level, including `NONE`, and `init_sentry()` has no option to turn them back on. Errors, transactions and breadcrumbs are unaffected; use the Prometheus metrics in Observe Kit for metrics.

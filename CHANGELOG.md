@@ -4,6 +4,10 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+### Changed
+
+- Sentry events: Redis key names are replaced with [Filtered].
+
 ## [0.5.0] - 2026-12-20
 
 ### Upgrade notes
