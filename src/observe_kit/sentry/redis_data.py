@@ -36,8 +36,11 @@ def _command_text(value: Any) -> Any:
         return _F
     if not rest:
         return label
+    # Sentry quotes a key it took from the arguments. An unquoted word belongs to a
+    # combined command string ("SET session:abc" + a value), which gives no prefix.
+    quoted = rest[:1] in ("'", '"')
     arg = rest.lstrip("'\"")
-    prefix = safe_key_prefix(label, arg) if key_prefix_enabled() else None
+    prefix = safe_key_prefix(label, arg) if quoted and key_prefix_enabled() else None
     return f"{label} {prefix}:{_F}" if prefix else f"{label} {_F}"
 
 
@@ -78,6 +81,11 @@ def _scrub_item(item: Any, *, crumb: bool) -> None:
         return
     field = "message" if crumb else "description"
     command = _command_of(item.get(field))
+    for name in ("data", "tags"):
+        raw = item[name].get("redis.command") if isinstance(item.get(name), dict) else None
+        if isinstance(raw, str):
+            command = raw  # as given: a combined "SET k" string gives no prefix
+            break
     if field in item:
         item[field] = _F if is_cache else _command_text(item[field])
     for name in ("data", "tags"):

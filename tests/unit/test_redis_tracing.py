@@ -231,20 +231,29 @@ def test_strips_instrumentation_under_another_wrapt_wrapper(
     assert calls == ["GET"]
 
 
-def test_splice_works_with_pure_python_wrapt():
+def test_splice_works_with_pure_python_wrapt(tmp_path):
     """Re-run the splice tests with wrapt's C extension off (PyPy, platforms without wheels)."""
     import os
     import subprocess
+    import xml.etree.ElementTree as ET
 
+    tests = [
+        test_replaces_instrumentation_behind_sentry_patch.__name__,
+        test_strips_instrumentation_under_another_wrapt_wrapper.__name__,
+    ]
+    report = tmp_path / "report.xml"
     code = (
         "import sys, wrapt, pytest\n"
         "assert 'wrapt._wrappers' not in sys.modules, 'wrapt C extension still loaded'\n"
-        "sys.exit(pytest.main([sys.argv[1], '-q', '-p', 'no:cacheprovider', '--no-cov',\n"
-        "    '-k', 'behind_sentry_patch or under_another_wrapt_wrapper']))\n"
+        "sys.exit(pytest.main(sys.argv[1:]))\n"
     )
+    args = [f"{__file__}::{name}" for name in tests]
+    args += ["-q", "-p", "no:cacheprovider", "--no-cov", f"--junitxml={report}"]
     env = {**os.environ, "WRAPT_DISABLE_EXTENSIONS": "1"}
     result = subprocess.run(
-        [sys.executable, "-c", code, __file__], env=env, capture_output=True, text=True
+        [sys.executable, "-c", code, *args], env=env, capture_output=True, text=True
     )
     assert result.returncode == 0, result.stdout[-3000:] + result.stderr[-3000:]
-    assert "2 passed" in result.stdout
+    cases = ET.parse(report).getroot().iter("testcase")
+    passed = {case.get("name") for case in cases if len(case) == 0}  # no failure/skip child
+    assert passed == set(tests)

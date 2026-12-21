@@ -64,8 +64,13 @@ def _text(value: object) -> Optional[str]:
     return value if isinstance(value, str) else None
 
 
-def safe_key_prefix(command: str, key: object) -> Optional[str]:
-    if command.upper() not in _KEY_FIRST:
+def safe_key_prefix(command: object, key: object) -> Optional[str]:
+    """``session`` from ``session:abc123`` for a key-first ``command``, else ``None``.
+
+    ``command`` must be the bare command name as given: a combined string such as
+    ``"SET session:abc"`` (whose next argument is a value) gives ``None``.
+    """
+    if not isinstance(command, str) or command.upper() not in _KEY_FIRST:
         return None
     text = _text(key)
     if text is None:

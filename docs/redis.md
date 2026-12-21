@@ -106,6 +106,10 @@ only. Two things are recorded from the command itself: the command name as descr
 under Spans (the first word of the first argument, so data an application passes as the
 command name is recorded), and the opt-in key prefix.
 
+Stack-frame variables and source-context lines in Sentry error events are outside this
+feature: if you turn on `include_local_variables`, frame variables can hold keys and
+values. See [PII handling](pii.md).
+
 ## Key prefix
 
 With `init_redis(key_prefix=True)`, a command whose first argument is a key records
@@ -125,13 +129,18 @@ scrubbing replaces them with `[Filtered]`: `SET session:abc [Filtered]` becomes
 `SET [Filtered]`. Only the command name is kept. If `key_prefix=True` was set, the
 plain-word prefix is kept too (`SET session:[Filtered]`), except on cache spans, which
 never keep a prefix. This works without the
-`redis` extra, as part of `scrub_event`.
+`redis` extra, as part of `scrub_event`. The scrubbing covers the places Sentry's Redis
+integration writes to: breadcrumbs, spans and the trace context of an error event. A
+future Sentry SDK that writes Redis data elsewhere would need a new test and rule.
 
 ## Not covered
 
 - Clients instrumented one by one with `RedisInstrumentor().instrument_client(client)`:
   do not combine this with `init_redis()`. That per-client instrumentation is not
-  replaced, and it records exception messages.
+  replaced, and it records exception messages. When such a client is instrumented after
+  `init_redis()`, the first call through it logs a WARNING once per process on
+  `observe_kit.redis`; a client instrumented before `init_redis()` gets no warning and
+  no metrics.
 - Pub/sub: commands sent through `client.pubsub()` (`SUBSCRIBE`, `PSUBSCRIBE` and the
   like) get no span, metric or log line.
 

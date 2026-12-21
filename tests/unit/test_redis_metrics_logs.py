@@ -305,3 +305,46 @@ def test_cluster_targets_are_wrapped():
     ]:
         assert (owner, method) in integration._wrapped
         assert hasattr(vars(owner)[method], "__wrapped__")
+
+
+def test_key_prefix_skipped_for_combined_command_string(caplog):
+    provider, exporter = _provider()
+    init_redis(slow_ms=0, key_prefix=True, tracer_provider=provider)
+    client = fakeredis.FakeRedis()
+    client.execute_command("SET session:abc", "credential:verysecret")  # args[1] is a value
+    client.set("session:abc", "v")
+    combined, normal = exporter.get_finished_spans()
+    combined_log, normal_log = _records(caplog)
+    assert "redis.key_prefix" not in combined.attributes
+    assert not hasattr(combined_log, "key_prefix")
+    assert "credential" not in combined.to_json() + str(combined_log.__dict__)
+    assert normal.attributes["redis.key_prefix"] == "session"
+    assert normal_log.key_prefix == "session"
+
+
+def test_warns_once_about_per_instance_instrumentation(caplog):
+    from opentelemetry.instrumentation.redis import RedisInstrumentor
+
+    init_redis()
+    client = fakeredis.FakeRedis()
+    RedisInstrumentor().instrument_client(client)
+    try:
+        client.get("k:tok123")
+        client.get("k:tok123")
+        fakeredis.FakeRedis().get("k")
+    finally:
+        RedisInstrumentor().uninstrument_client(client)
+    (record,) = _records(caplog)
+    assert record.levelno == logging.WARNING
+    assert record.getMessage() == (
+        "a per-instance OpenTelemetry Redis layer is installed on this client; "
+        "it is not made safe by init_redis"
+    )
+    assert "tok123" not in str(record.__dict__)
+
+
+def test_plain_client_gives_no_per_instance_warning(caplog):
+    init_redis()
+    for _ in range(3):
+        fakeredis.FakeRedis().get("k")
+    assert _records(caplog) == []

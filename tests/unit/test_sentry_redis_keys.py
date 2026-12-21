@@ -225,3 +225,24 @@ def test_real_sdk_events_carry_no_key(isolated_sentry: None) -> None:
 )
 def test_odd_shapes_carry_no_key(event: Dict[str, Any]) -> None:
     assert "sekret1" not in json.dumps(scrub_event(event), default=str)
+
+
+def test_no_prefix_from_combined_command_string() -> None:
+    """``execute_command("SET session:abc", "credential:x")``: Sentry's view of it."""
+    set_key_prefix_enabled(True)
+    text = "SET session:abc 'credential:verysecret'"
+    data = {"redis.command": "SET session:abc", "db.operation": "SET session:abc"}
+    crumb = {"category": "redis", "message": text, "data": dict(data)}
+    span = {"op": "db.redis", "description": text, "tags": dict(data, **{"redis.key": "x:1"})}
+    pipe = {
+        "op": "db.redis",
+        "description": "redis.pipeline.execute",
+        "data": {"redis.commands": {"count": 1, "first_ten": [text]}},
+    }
+    event = {"breadcrumbs": {"values": [crumb]}, "spans": [span, pipe]}
+    scrub_event(event)
+    dumped = json.dumps(event)
+    assert "session" not in dumped and "credential" not in dumped
+    assert crumb["message"] == "SET [Filtered]"
+    assert span["tags"]["redis.key"] == "[Filtered]"
+    assert pipe["data"]["redis.commands"]["first_ten"] == ["SET [Filtered]"]

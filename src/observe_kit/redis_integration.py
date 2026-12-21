@@ -76,6 +76,7 @@ _initialized = False
 _slow_ms = 100.0
 _wrapped: list[tuple[Any, str]] = []
 _last_failure_log: dict[type, float] = {}
+_per_instance_warned = False
 
 _Wrapper = Callable[[Callable[..., Any], Any, tuple[Any, ...], dict[str, Any]], Any]
 
@@ -113,11 +114,37 @@ def _rewrite(key: str, value: Any) -> Any:
     return value
 
 
+def _check_per_instance(instance: Any, method: str) -> None:
+    """Warn once when a client carries its own OpenTelemetry layer (``instrument_client``).
+
+    That layer uses the raw tracer, so it is not made safe here. Only a client instrumented
+    after ``init_redis()`` reaches this wrapper; one instrumented before bypasses it.
+    """
+    global _per_instance_warned
+    try:
+        layer = getattr(instance, "__dict__", {}).get(method)
+    except Exception:
+        return
+    if _is_otel_layer(layer):
+        _per_instance_warned = True
+        logger.warning(
+            "a per-instance OpenTelemetry Redis layer is installed on this client; "
+            "it is not made safe by init_redis"
+        )
+
+
 def _record(
-    label: Optional[str], args: tuple[Any, ...], seconds: float, error: Optional[Exception]
+    label: Optional[str],
+    args: tuple[Any, ...],
+    seconds: float,
+    error: Optional[Exception],
+    instance: Any = None,
+    method: str = "",
 ) -> None:
     """Metrics and logs for one call. Never raises: bookkeeping must not break the call."""
     try:
+        if not _per_instance_warned:
+            _check_per_instance(instance, method)
         failed = False
         if error is not None:
             from redis.exceptions import WatchError
@@ -127,7 +154,8 @@ def _record(
         observe_redis(command, "error" if failed else "ok", seconds)
         extra: dict[str, Any] = {"redis_command": command, "duration_ms": round(seconds * 1000, 1)}
         if label is None and len(args) > 1 and key_prefix_enabled():
-            prefix = safe_key_prefix(command, args[1])
+            # The raw first argument: a combined "SET k" string gives no prefix.
+            prefix = safe_key_prefix(args[0], args[1])
             if prefix is not None:
                 extra["key_prefix"] = prefix
                 trace.get_current_span().set_attribute("redis.key_prefix", prefix)
@@ -145,7 +173,7 @@ def _record(
         pass
 
 
-def _sync_wrapper(label: Optional[str]) -> _Wrapper:
+def _sync_wrapper(label: Optional[str], method: str) -> _Wrapper:
     def wrapper(
         wrapped: Callable[..., Any], instance: Any, args: tuple[Any, ...], kwargs: dict[str, Any]
     ) -> Any:
@@ -153,15 +181,15 @@ def _sync_wrapper(label: Optional[str]) -> _Wrapper:
         try:
             result = wrapped(*args, **kwargs)
         except Exception as error:
-            _record(label, args, time.perf_counter() - start, error)
+            _record(label, args, time.perf_counter() - start, error, instance, method)
             raise
-        _record(label, args, time.perf_counter() - start, None)
+        _record(label, args, time.perf_counter() - start, None, instance, method)
         return result
 
     return wrapper
 
 
-def _async_wrapper(label: Optional[str]) -> _Wrapper:
+def _async_wrapper(label: Optional[str], method: str) -> _Wrapper:
     async def wrapper(
         wrapped: Callable[..., Awaitable[Any]],
         instance: Any,
@@ -172,9 +200,9 @@ def _async_wrapper(label: Optional[str]) -> _Wrapper:
         try:
             result = await wrapped(*args, **kwargs)
         except Exception as error:
-            _record(label, args, time.perf_counter() - start, error)
+            _record(label, args, time.perf_counter() - start, error, instance, method)
             raise
-        _record(label, args, time.perf_counter() - start, None)
+        _record(label, args, time.perf_counter() - start, None, instance, method)
         return result
 
     return wrapper
@@ -189,7 +217,7 @@ def _wrap_commands() -> None:
             getattr(owner, method)
         except (ImportError, AttributeError):
             continue  # not in this redis-py version
-        wrapper = _async_wrapper(label) if is_async else _sync_wrapper(label)
+        wrapper = (_async_wrapper if is_async else _sync_wrapper)(label, method)
         wrap_function_wrapper(owner, method, wrapper)
         _wrapped.append((owner, method))
 
@@ -308,8 +336,9 @@ def init_redis(
 
 
 def _reset_for_tests() -> None:
-    global _initialized, _slow_ms
+    global _initialized, _slow_ms, _per_instance_warned
     _initialized = False
+    _per_instance_warned = False
     _slow_ms = 100.0
     _last_failure_log.clear()
     set_key_prefix_enabled(False)
