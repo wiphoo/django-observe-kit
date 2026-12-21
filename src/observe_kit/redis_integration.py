@@ -62,29 +62,26 @@ _SPAN_NAMES = frozenset({"redis", "redis.search", "redis.create_index"})
 _STATEMENTS = frozenset({"db.statement", "db.query.text"})
 _FAILURE_LOG_INTERVAL = 10.0
 _PIPELINE = "PIPELINE"
-# (module, class, method, fixed label or None for args[0], async, own span)
-_TARGETS: tuple[tuple[str, str, str, Optional[str], bool, bool], ...] = (
-    ("redis", "Redis", "execute_command", None, False, False),
-    ("redis.client", "Pipeline", "immediate_execute_command", None, False, False),
-    ("redis.client", "Pipeline", "execute", _PIPELINE, False, False),
-    ("redis.cluster", "RedisCluster", "execute_command", None, False, False),
-    ("redis.cluster", "ClusterPipeline", "execute", _PIPELINE, False, False),
-    # WATCH and commands run while watching in a cluster transaction; the instrumentor
-    # gives them no span, so this one opens its own.
-    ("redis.cluster", "TransactionStrategy", "_immediate_execute_command", None, False, True),
-    ("redis.asyncio", "Redis", "execute_command", None, True, False),
-    ("redis.asyncio.client", "Pipeline", "immediate_execute_command", None, True, False),
-    ("redis.asyncio.client", "Pipeline", "execute", _PIPELINE, True, False),
-    ("redis.asyncio.cluster", "RedisCluster", "execute_command", None, True, False),
-    ("redis.asyncio.cluster", "ClusterPipeline", "execute", _PIPELINE, True, False),
-    (
-        "redis.asyncio.cluster",
-        "TransactionStrategy",
-        "_immediate_execute_command",
-        None,
-        True,
-        True,
-    ),
+# Extra work around a wrapped call (see ``_scope``).
+_CLUSTER_PIPELINE = "cluster pipeline"
+_OWN_SPAN = "own span"
+_TX = ("TransactionStrategy", "_immediate_execute_command")
+# (module, class, method, fixed label or None for args[0], async, scope)
+_TARGETS: tuple[tuple[str, str, str, Optional[str], bool, Optional[str]], ...] = (
+    ("redis", "Redis", "execute_command", None, False, None),
+    ("redis.client", "Pipeline", "immediate_execute_command", None, False, None),
+    ("redis.client", "Pipeline", "execute", _PIPELINE, False, None),
+    ("redis.cluster", "RedisCluster", "execute_command", None, False, None),
+    ("redis.cluster", "ClusterPipeline", "execute", _PIPELINE, False, _CLUSTER_PIPELINE),
+    # WATCH and commands run while watching in a cluster transaction (redis-py 6.2+);
+    # the instrumentor gives them no span, so this one opens its own.
+    ("redis.cluster", *_TX, None, False, _OWN_SPAN),
+    ("redis.asyncio", "Redis", "execute_command", None, True, None),
+    ("redis.asyncio.client", "Pipeline", "immediate_execute_command", None, True, None),
+    ("redis.asyncio.client", "Pipeline", "execute", _PIPELINE, True, None),
+    ("redis.asyncio.cluster", "RedisCluster", "execute_command", None, True, None),
+    ("redis.asyncio.cluster", "ClusterPipeline", "execute", _PIPELINE, True, _CLUSTER_PIPELINE),
+    ("redis.asyncio.cluster", *_TX, None, True, _OWN_SPAN),
 )
 # Clients RedisInstrumentor.instrument_client() can wrap (pipelines subclass Redis).
 _CLIENT_CLASSES = (
@@ -103,7 +100,7 @@ _tracer: Optional[trace.Tracer] = None
 _wrapped: list[tuple[Any, str]] = []
 _last_failure_log: dict[type, float] = {}
 _saved_instrument_client: Any = None
-# Set while a pipeline runs: a redirected cluster pipeline retries each command through
+# Set while a cluster pipeline runs: on a redirect it sends each command again through
 # the client's execute_command, which belongs to the pipeline's record.
 _in_pipeline: ContextVar[bool] = ContextVar("observe_kit_redis_in_pipeline", default=False)
 _NO_SCOPE = contextlib.nullcontext()
@@ -178,14 +175,14 @@ def _record(
 
 
 @contextlib.contextmanager
-def _scope(label: Optional[str], args: tuple[Any, ...]) -> Any:
-    """Around a pipeline: its inner retries record nothing. Else: a span of our own."""
+def _scope(scope: str, args: tuple[Any, ...]) -> Any:
+    """Around a cluster pipeline: its inner retries record nothing. Else: our own span."""
     from opentelemetry.instrumentation.utils import (
         is_instrumentation_enabled,
         suppress_instrumentation,
     )
 
-    if label == _PIPELINE:
+    if scope == _CLUSTER_PIPELINE:
         token = _in_pipeline.set(True)
         try:
             with suppress_instrumentation():  # no instrumentor span for the retries either
@@ -201,13 +198,13 @@ def _scope(label: Optional[str], args: tuple[Any, ...]) -> Any:
         yield
 
 
-def _sync_wrapper(label: Optional[str], own_span: bool) -> _Wrapper:
+def _sync_wrapper(label: Optional[str], scope: Optional[str]) -> _Wrapper:
     def wrapper(
         wrapped: Callable[..., Any], instance: Any, args: tuple[Any, ...], kwargs: dict[str, Any]
     ) -> Any:
         if _in_pipeline.get():
             return wrapped(*args, **kwargs)
-        with _scope(label, args) if label or own_span else _NO_SCOPE:
+        with _scope(scope, args) if scope else _NO_SCOPE:
             start = time.perf_counter()
             try:
                 result = wrapped(*args, **kwargs)
@@ -220,7 +217,7 @@ def _sync_wrapper(label: Optional[str], own_span: bool) -> _Wrapper:
     return wrapper
 
 
-def _async_wrapper(label: Optional[str], own_span: bool) -> _Wrapper:
+def _async_wrapper(label: Optional[str], scope: Optional[str]) -> _Wrapper:
     async def wrapper(
         wrapped: Callable[..., Awaitable[Any]],
         instance: Any,
@@ -229,7 +226,7 @@ def _async_wrapper(label: Optional[str], own_span: bool) -> _Wrapper:
     ) -> Any:
         if _in_pipeline.get():
             return await wrapped(*args, **kwargs)
-        with _scope(label, args) if label or own_span else _NO_SCOPE:
+        with _scope(scope, args) if scope else _NO_SCOPE:
             start = time.perf_counter()
             try:
                 result = await wrapped(*args, **kwargs)
@@ -245,13 +242,13 @@ def _async_wrapper(label: Optional[str], own_span: bool) -> _Wrapper:
 def _wrap_commands() -> None:
     from wrapt import wrap_function_wrapper
 
-    for module, cls, method, label, is_async, own_span in _TARGETS:
+    for module, cls, method, label, is_async, scope in _TARGETS:
         try:
             owner = getattr(importlib.import_module(module), cls)
             getattr(owner, method)
         except (ImportError, AttributeError):
             continue  # not in this redis-py version
-        wrapper = (_async_wrapper if is_async else _sync_wrapper)(label, own_span)
+        wrapper = (_async_wrapper if is_async else _sync_wrapper)(label, scope)
         wrap_function_wrapper(owner, method, wrapper)
         _wrapped.append((owner, method))
 
@@ -339,15 +336,21 @@ def _instrumented_client(obj: Any) -> bool:
     return False
 
 
-def _find_instrumented_client(classes: tuple[type, ...]) -> bool:
+def _find_instrumented_client(classes: tuple[type, ...]) -> tuple[bool, int, str]:
+    """(found, objects that could not be checked, type of the first such error)."""
     is_client: dict[type, bool] = {}  # issubclass on these Protocol classes is slow
+    skipped, first_error = 0, ""
     for obj in gc.get_objects():
-        kind = type(obj)
-        if kind not in is_client:
-            is_client[kind] = issubclass(kind, classes)
-        if is_client[kind] and _instrumented_client(obj):
-            return True
-    return False
+        try:  # one odd object must not end the scan
+            kind = type(obj)
+            if kind not in is_client:
+                is_client[kind] = issubclass(kind, classes)
+            if is_client[kind] and _instrumented_client(obj):
+                return True, skipped, first_error
+        except Exception as error:
+            skipped += 1
+            first_error = first_error or type(error).__name__
+    return False, skipped, first_error
 
 
 def _check_client_instrumentation() -> None:
@@ -362,18 +365,19 @@ def _check_client_instrumentation() -> None:
         if isinstance(cls, type):
             classes.append(cls)
     try:
-        hit = _find_instrumented_client(tuple(classes))
+        hit, skipped, error = _find_instrumented_client(tuple(classes))
         if hit:
             gc.collect()  # a dropped client can wait for the cycle collector
-            hit = _find_instrumented_client(tuple(classes))
-    except Exception as error:
+            hit, skipped, error = _find_instrumented_client(tuple(classes))
+    except Exception as failure:  # gc.get_objects() itself
+        hit, skipped, error = False, -1, type(failure).__name__
+    if skipped and not hit:
         logger.warning(
-            "init_redis could not check Redis clients for "
-            "RedisInstrumentor().instrument_client() (%s); a client instrumented that way "
-            "keeps its own spans",
-            type(error).__name__,
+            "init_redis could not check %s for RedisInstrumentor().instrument_client() (%s); "
+            "a client instrumented that way keeps its own spans",
+            "Redis clients" if skipped < 0 else f"{skipped} object(s)",
+            error,
         )
-        return
     if hit:
         raise ConfigurationError(
             "A Redis client is instrumented with RedisInstrumentor().instrument_client(). "

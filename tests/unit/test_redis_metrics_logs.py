@@ -41,6 +41,11 @@ def _records(caplog):
     return [r for r in caplog.records if r.name == LOGGER]
 
 
+async def _aclose(client):
+    close = getattr(client, "aclose", None) or client.close  # aclose: redis-py 5.0.1+
+    await close()
+
+
 def _down():
     server = fakeredis.FakeServer()
     server.connected = False
@@ -74,7 +79,7 @@ def test_async_command():
     async def run():
         client = fakeredis.FakeAsyncRedis()
         await client.get("k")
-        await client.aclose()
+        await _aclose(client)
 
     asyncio.run(run())
     assert _total("GET", "ok") == before + 1
@@ -250,7 +255,7 @@ def test_async_pipeline_counts_once():
             pipe.set("a", "1")
             pipe.set("b", "2")
             await pipe.execute()
-        await client.aclose()
+        await _aclose(client)
 
     asyncio.run(run())
     assert _total("PIPELINE", "ok") == pipelines + 1
@@ -332,7 +337,13 @@ def test_plain_clients_give_no_warning(caplog):
 
 
 def _transaction_strategy(module, send):
-    """A cluster transaction pipeline without a server: ``send`` answers each command."""
+    """A cluster transaction pipeline without a server: ``send`` answers each command.
+
+    Covers the slot lookups of redis-py 6.2 to 8.2 (``_pipe.determine_slot``,
+    ``_resolve_transaction_slot``, ``cluster_client._determine_slot``).
+    """
+    if not hasattr(module, "TransactionStrategy"):
+        pytest.skip("this redis-py has no cluster transactions")  # added in redis-py 6.2
     strategy = object.__new__(module.TransactionStrategy)
     strategy._watching = False
     strategy._explicit_transaction = False
@@ -340,6 +351,7 @@ def _transaction_strategy(module, send):
     strategy._retrying = None
     if module.__name__ == "redis.cluster":
         strategy._resolve_transaction_slot = lambda *args: 1
+        strategy._pipe = SimpleNamespace(determine_slot=lambda *args: 1)
         strategy._retry = SimpleNamespace(call_with_retry=lambda do, *a, **k: do())
     else:
 
@@ -351,9 +363,12 @@ def _transaction_strategy(module, send):
 
         strategy._resolve_transaction_slot = resolve
         strategy._retry = SimpleNamespace(call_with_retry=call_with_retry)
-        node = SimpleNamespace(node=None)
         strategy._pipe = SimpleNamespace(
-            cluster_client=SimpleNamespace(_initialize=False, commands_parser=node)
+            cluster_client=SimpleNamespace(
+                _initialize=False,
+                _determine_slot=resolve,
+                commands_parser=SimpleNamespace(node=None),
+            )
         )
     strategy._get_connection_and_send_command = send
     return strategy
@@ -399,7 +414,7 @@ def test_cluster_transaction_watch_is_recorded(caplog, module_name):
     assert spans[2].status.description == "ResponseError"
     assert spans[2].events == ()
     assert all(span.attributes["db.system"] == "redis" for span in spans)
-    (failed,) = _records(caplog)
+    (failed,) = [r for r in _records(caplog) if r.levelno == logging.ERROR]
     assert failed.error == "ResponseError"
     text = "".join(span.to_json() for span in spans) + str(failed.__dict__)
     assert "tok123" not in text and "WRONGTYPE" not in text
@@ -449,3 +464,22 @@ def test_redirected_cluster_pipeline_counts_once(monkeypatch, caplog, module_nam
     else:
         client.execute_command("GET", "k")
     assert _total("GET", "ok") == gets + 1
+
+
+def test_standalone_pipeline_does_not_silence_other_instrumentation():
+    """Only a cluster pipeline suppresses instrumentation, for its own retries."""
+    from opentelemetry.instrumentation.utils import is_instrumentation_enabled
+
+    init_redis()
+    seen = []
+
+    def callback(response, **options):
+        seen.append((is_instrumentation_enabled(), integration._in_pipeline.get()))
+        return response
+
+    client = fakeredis.FakeRedis()
+    client.set_response_callback("GET", callback)
+    pipe = client.pipeline()
+    pipe.get("k")
+    pipe.execute()
+    assert seen == [(True, False)]

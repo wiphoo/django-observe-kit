@@ -391,6 +391,31 @@ def test_application_override_is_kept():
     assert original("GET", "tenant1:k") == b"v"
 
 
+class _UnhashableMeta(type):
+    def __eq__(cls, other):  # no __hash__: the class cannot be a dict key
+        return cls is other
+
+
+class _Unhashable(metaclass=_UnhashableMeta):
+    pass
+
+
+def test_odd_object_does_not_switch_the_check_off(caplog):
+    odd = _Unhashable()
+    client = fakeredis.FakeRedis()
+    _instrument_client(client)
+    with pytest.raises(ConfigurationError):
+        init_redis()
+    del client
+    import gc
+
+    gc.collect()
+    init_redis()  # the odd object alone: started, and the gap is reported
+    (message,) = _warnings(caplog)
+    assert "1 object" in message and "TypeError" in message
+    assert odd is not None
+
+
 def test_failed_check_logs_a_warning(monkeypatch, caplog):
     import gc
 
