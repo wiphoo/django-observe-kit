@@ -4,6 +4,10 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+### Added
+
+- Redis support: `init_redis()` traces, measures and logs Redis commands. Install with `django-observe-kit[redis]`. See [Redis tracing](https://github.com/wiphoo/django-observe-kit/blob/main/docs/redis.md).
+
 ### Changed
 
 - Sentry events: Redis key names are replaced with [Filtered].
