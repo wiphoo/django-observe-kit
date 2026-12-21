@@ -34,6 +34,8 @@ updates:
       # Capped to <3 in pyproject.toml until observe_kit supports sentry-sdk 3.x.
       - dependency-name: "sentry-sdk"
         update-types: ["version-update:semver-major"]
+      # Path dependency on this repo: its version comes from the source tree, not PyPI.
+      - dependency-name: "django-observe-kit"
     groups:
       example-deps:
         patterns:
