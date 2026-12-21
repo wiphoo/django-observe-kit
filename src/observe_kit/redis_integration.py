@@ -4,8 +4,10 @@ Needs the ``django-observe-kit[redis]`` extra.
 """
 
 import importlib
+import inspect
 import logging
 import time
+import types
 from typing import Any, Awaitable, Callable, Optional
 
 from opentelemetry import trace
@@ -15,6 +17,8 @@ from observe_kit.metrics.redis import observe_redis
 from observe_kit.otel.config import ConfigurationError
 from observe_kit.otel.safe_tracer import DROP, SafeTracerProvider
 from observe_kit.redis_keys import (
+    _KEY_FIRST,
+    _SUBCOMMANDS,
     command_label,
     key_prefix_enabled,
     safe_key_prefix,
@@ -25,8 +29,30 @@ logger = logging.getLogger("observe_kit.redis")
 
 _DROPPED = ("redis.search.", "redis.create_index.")
 _BLOCKING = frozenset(
-    "BLPOP BRPOP BLMOVE BRPOPLPUSH BZPOPMIN BZPOPMAX BLMPOP BZMPOP WAIT XREAD XREADGROUP".split()
+    "BLPOP BRPOP BLMOVE BRPOPLPUSH BZPOPMIN BZPOPMAX BLMPOP BZMPOP WAIT WAITAOF XREAD "
+    "XREADGROUP".split()
 )
+# Commands a pipelined statement line may start with (see ``_statement``).
+_KNOWN_COMMANDS = (
+    _KEY_FIRST
+    | _BLOCKING
+    | frozenset(_SUBCOMMANDS)
+    | frozenset(
+        "PING ECHO AUTH HELLO SELECT QUIT RESET MULTI EXEC DISCARD WATCH UNWATCH KEYS SCAN "
+        "HSCAN SSCAN ZSCAN DBSIZE INFO TIME FLUSHDB FLUSHALL EVAL EVALSHA EVAL_RO EVALSHA_RO "
+        "FCALL FCALL_RO PUBLISH SPUBLISH RENAME RENAMENX MSET MSETNX GETSET GETRANGE SETRANGE "
+        "STRLEN PSETEX INCRBYFLOAT HKEYS HVALS HLEN HEXISTS HSETNX HMSET HINCRBYFLOAT HSTRLEN "
+        "LINDEX LINSERT LREM LSET LTRIM LPOS LMOVE LPUSHX RPUSHX RPOPLPUSH SPOP SRANDMEMBER "
+        "SMOVE SINTER SUNION SDIFF SINTERSTORE SUNIONSTORE SDIFFSTORE SMISMEMBER ZRANGEBYSCORE "
+        "ZREVRANGE ZREVRANGEBYSCORE ZRANK ZREVRANK ZCOUNT ZREMRANGEBYSCORE ZREMRANGEBYRANK "
+        "ZPOPMIN ZPOPMAX ZMSCORE ZRANDMEMBER XACK XDEL XTRIM XREVRANGE XCLAIM XAUTOCLAIM "
+        "XPENDING EXPIREAT PEXPIREAT EXPIRETIME DUMP RESTORE COPY MOVE SORT TOUCH PFADD "
+        "PFCOUNT PFMERGE GEOADD GEODIST GEOPOS GEOSEARCH SETBIT GETBIT BITCOUNT BITPOS BITOP "
+        "BITFIELD".split()
+    )
+)
+_SPAN_NAMES = frozenset({"redis", "redis.search", "redis.create_index"})
+_STATEMENTS = frozenset({"db.statement", "db.query.text"})
 _FAILURE_LOG_INTERVAL = 10.0
 _PIPELINE = "PIPELINE"
 # (module, class, method, fixed label or None for args[0], async)
@@ -51,8 +77,33 @@ _last_failure_log: dict[type, float] = {}
 _Wrapper = Callable[[Callable[..., Any], Any, tuple[Any, ...], dict[str, Any]], Any]
 
 
+def _statement(text: str) -> str:
+    """``SET usersmith v`` -> ``SET ? ?``; one line per pipelined command.
+
+    A line after the first is labelled only when it starts with a known command, because
+    a command string may itself hold a newline (``"SET user\nsmith v"``).
+    """
+    lines = []
+    for index, line in enumerate(text.split("\n")):
+        words = line.split()
+        if words and (index == 0 or words[0].upper() in _KNOWN_COMMANDS):
+            label = command_label(line)
+            used = 1 if label == "_OTHER" else len(label.split())
+            lines.append(label + " ?" * (len(words) - used))
+        else:
+            lines.append(" ".join("?" * len(words)))
+    return "\n".join(lines)
+
+
 def _rewrite(key: str, value: Any) -> Any:
-    return DROP if key.startswith(_DROPPED) else value
+    if key.startswith(_DROPPED):
+        return DROP
+    if key == "span.name":
+        # A pipeline span is named after its first command.
+        return value if value in _SPAN_NAMES else command_label(value)
+    if key in _STATEMENTS:
+        return _statement(value) if isinstance(value, str) else DROP
+    return value
 
 
 def _record(
@@ -143,6 +194,58 @@ def _unwrap_commands() -> None:
         unwrap(*_wrapped.pop())
 
 
+def _function_wrapper(obj: Any) -> bool:
+    """A wrapt function wrapper, checked on its type so lazy objects are not evaluated."""
+    import wrapt
+
+    proxy_type = getattr(wrapt, "BaseObjectProxy", wrapt.ObjectProxy)
+    return issubclass(type(obj), proxy_type) and (
+        inspect.getattr_static(type(obj), "_self_wrapper", None) is not None
+    )
+
+
+def _is_otel_layer(obj: Any) -> bool:
+    if not _function_wrapper(obj):
+        return False
+    return str(getattr(obj._self_wrapper, "__module__", "")).startswith(
+        "opentelemetry.instrumentation.redis"
+    )
+
+
+def _strip_otel_layers(owner: Any, method: str) -> None:
+    """Remove OpenTelemetry Redis layers that ``uninstrument()`` could not reach.
+
+    ``uninstrument()`` only removes a layer that is outermost. When another library (for
+    example Sentry) patched the method on top of it by plain assignment, the OpenTelemetry
+    layer stays inside that patch. It is found through wrapt function wrappers and closure
+    cells and spliced out of whatever holds it.
+    """
+    if method not in vars(owner):
+        return
+    while _is_otel_layer(vars(owner)[method]):
+        setattr(owner, method, vars(owner)[method].__wrapped__)
+    stack: list[Any] = [vars(owner)[method]]
+    seen: set[int] = set()
+    while stack:
+        func = stack.pop()
+        if id(func) in seen:
+            continue
+        seen.add(id(func))
+        if _function_wrapper(func):
+            while _is_otel_layer(func.__wrapped__):
+                func.__wrapped__ = func.__wrapped__.__wrapped__
+            stack.append(func.__wrapped__)
+        elif type(func) is types.FunctionType:
+            for cell in func.__closure__ or ():
+                try:
+                    inner = cell.cell_contents
+                except ValueError:  # empty cell
+                    continue
+                while _is_otel_layer(inner):
+                    cell.cell_contents = inner = inner.__wrapped__
+                stack.append(inner)
+
+
 def init_redis(
     slow_ms: float = 100.0,
     key_prefix: bool = False,
@@ -176,6 +279,11 @@ def init_redis(
     instrumentor = RedisInstrumentor()
     if instrumentor.is_instrumented_by_opentelemetry:
         instrumentor.uninstrument()
+    for module, cls, method, _, _ in _TARGETS:
+        try:
+            _strip_otel_layers(getattr(importlib.import_module(module), cls), method)
+        except Exception:  # never fail init over this; a missing target is fine too
+            continue
     _slow_ms = slow_ms
     try:
         # Wrapped before the instrumentor, so ours runs inside its span.

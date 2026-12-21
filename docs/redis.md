@@ -17,8 +17,9 @@ Importing `observe_kit` works without it.
 
 ## Set up
 
-Call `init_redis()` once, after `init_tracing()` (the global tracer provider is looked
-up at that moment). In `wsgi.py`:
+Call `init_redis()` once per process. With the default `tracer_provider=None`, spans go
+to the global tracer provider, including one that `init_tracing()` sets later. In
+`wsgi.py`:
 
 ```python
 from django.core.wsgi import get_wsgi_application
@@ -40,11 +41,16 @@ call it too.
 
 Only the first call has an effect; later calls in the same process do nothing, even
 with different options. `init_redis()` replaces OpenTelemetry Redis instrumentation set
-up earlier with `RedisInstrumentor().instrument()`.
+up earlier with `RedisInstrumentor().instrument()`, also when another library, such as
+Sentry, patched Redis after it. A wrapper your application placed directly on top of
+that earlier instrumentation is removed with it.
 
 ## Spans
 
-Each command gets a span named after the command, for example `SET`. A failed command
+Each command gets a span named after the command, for example `SET` or `CONFIG GET`;
+a pipeline span is named after its first command. The statement keeps the command name
+and a `?` per argument (`SET ? ?`), even when the application passes arguments inside
+the command string, as in `execute_command("SET user v")`. A failed command
 has an error status and an `error.type` with the exception class name, for example
 `ConnectionError`. Your code receives the exception unchanged. Arguments, search
 queries and the exception message are not recorded on the span.
@@ -79,7 +85,7 @@ Extra fields: `redis_command` and `duration_ms`. `redis command failed` also has
 there is one.
 
 - Blocking commands (`BLPOP`, `BRPOP`, `BLMOVE`, `BRPOPLPUSH`, `BZPOPMIN`, `BZPOPMAX`,
-  `BLMPOP`, `BZMPOP`, `WAIT`, `XREAD`, `XREADGROUP`) are never reported slow, because
+  `BLMPOP`, `BZMPOP`, `WAIT`, `WAITAOF`, `XREAD`, `XREADGROUP`) are never reported slow, because
   waiting is their job. They are still counted and timed.
 - Failure logs are rate limited to one per exception type every 10 seconds. If Redis
   goes down and every call fails, the metric counts every call, and the log shows one
@@ -106,7 +112,8 @@ such as `AUTH`, `HELLO`, `CONFIG` or `EVAL`. Do not start keys with personal dat
 Sentry's Redis integration puts key names in breadcrumbs and spans. Observe Kit's Sentry
 scrubbing replaces them with `[Filtered]`: `SET session:abc [Filtered]` becomes
 `SET [Filtered]`. Only the command name is kept. If `key_prefix=True` was set, the
-plain-word prefix is kept too (`SET session:[Filtered]`). This works without the
+plain-word prefix is kept too (`SET session:[Filtered]`), except on cache spans, which
+never keep a prefix. This works without the
 `redis` extra, as part of `scrub_event`.
 
 ## Not covered

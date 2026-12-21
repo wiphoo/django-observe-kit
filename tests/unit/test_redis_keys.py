@@ -57,5 +57,25 @@ def test_command_label() -> None:
     assert command_label("get") == "GET"
     assert command_label(b"set") == "SET"
     assert command_label("CONFIG GET") == "CONFIG GET"
+    assert command_label("config") == "CONFIG"
+    assert command_label("xgroup create") == "XGROUP CREATE"
     assert command_label("jane@example.com") == "_OTHER"
     assert command_label(None) == "_OTHER"
+
+
+@pytest.mark.parametrize(
+    ("command", "label"),
+    [
+        ("SET usersmith v", "SET"),
+        ("get  usersmith", "GET"),
+        ("CONFIG GET maxmemory", "CONFIG GET"),
+        ("CLIENT SETNAME jane", "CLIENT SETNAME"),
+        (b"HSET user:jane f v", "HSET"),
+        ("CONFIG jane@example.com", "CONFIG"),
+        ("CLIENT jane", "CLIENT"),
+        ("OBJECT ? ?", "OBJECT"),
+        ("jane@example.com GET", "_OTHER"),
+    ],
+)
+def test_command_label_keeps_command_words_only(command: object, label: str) -> None:
+    assert command_label(command) == label
