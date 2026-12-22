@@ -831,6 +831,8 @@ def _redact_body_secrets(node: Any, opts: _PiiOpts, databag: bool = False) -> An
     """
 
     def _entry(key: Any, value: Any) -> Any:
+        if isinstance(key, (bytes, bytearray)):
+            key = _decode_bytes_leaf(key)
         if _check_field_rule(str(key).lower(), opts) is not None:
             return value
         if value not in ("", None) and _is_secret_key((key,), BODY_SECRET_KEYS):
@@ -839,7 +841,7 @@ def _redact_body_secrets(node: Any, opts: _PiiOpts, databag: bool = False) -> An
 
     if isinstance(node, dict):
         return {k: _entry(k, v) for k, v in node.items()}
-    if databag and isinstance(node, (list, tuple)) and _pair_shape(node, True):
+    if databag and isinstance(node, (list, tuple)) and _pair_shape(node, True) != 0:
         return [[k, _entry(k, v)] for k, v in node]
     if isinstance(node, (list, tuple, set, frozenset)):
         return [_redact_body_secrets(item, opts, databag) for item in node]

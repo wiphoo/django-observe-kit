@@ -14,7 +14,7 @@ All notable changes to this project will be documented in this file.
 
 ### Fixed
 
-- Sentry events: scrub nested pair lists the same way on both scrubbing paths.
+- Sentry events: credential redaction now covers every pair-list shape that later scrubbing already handled.
 
 ## [0.5.0] - 2026-12-20
 
