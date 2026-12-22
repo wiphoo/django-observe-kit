@@ -12,6 +12,10 @@ All notable changes to this project will be documented in this file.
 
 - Sentry events: Redis key names are replaced with [Filtered].
 
+### Fixed
+
+- Sentry events: credential redaction now covers every pair-list shape that later scrubbing already handled.
+
 ## [0.5.0] - 2026-12-20
 
 ### Upgrade notes
