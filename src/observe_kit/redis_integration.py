@@ -7,7 +7,6 @@ import contextlib
 import gc
 import importlib
 import logging
-import re
 import sys
 import time
 import types
@@ -56,8 +55,15 @@ _KNOWN_COMMANDS = (
         "PSUBSCRIBE UNSUBSCRIBE PUNSUBSCRIBE SSUBSCRIBE SUNSUBSCRIBE".split()
     )
 )
-# Module commands such as ``JSON.SET``, for known module prefixes only.
-_MODULE_COMMAND = re.compile(r"(?:BF|CF|CMS|FT|GRAPH|JSON|TDIGEST|TOPK|TS)\.[A-Z]{1,24}")
+# Module commands a pipelined line may start with. A closed list: a pattern would accept
+# any suffix, and a line inside a command string is only argument text.
+_MODULE_COMMANDS = frozenset(
+    "JSON.SET JSON.GET JSON.MGET JSON.DEL JSON.NUMINCRBY JSON.ARRAPPEND JSON.ARRLEN "
+    "JSON.OBJKEYS JSON.TYPE JSON.TOGGLE JSON.STRAPPEND FT.SEARCH FT.AGGREGATE FT.INFO "
+    "FT.CREATE FT.DROPINDEX TS.ADD TS.MADD TS.GET TS.RANGE TS.INCRBY TS.DECRBY BF.ADD "
+    "BF.MADD BF.EXISTS BF.MEXISTS CF.ADD CF.EXISTS CF.DEL CMS.INCRBY CMS.QUERY "
+    "TOPK.ADD TOPK.QUERY TDIGEST.ADD TDIGEST.QUANTILE".split()
+)
 _SPAN_NAMES = frozenset({"redis", "redis.search", "redis.create_index"})
 _STATEMENTS = frozenset({"db.statement", "db.query.text"})
 _FAILURE_LOG_INTERVAL = 10.0
@@ -109,7 +115,7 @@ _Wrapper = Callable[[Callable[..., Any], Any, tuple[Any, ...], dict[str, Any]], 
 
 
 def _known_command(word: str) -> bool:
-    return word in _KNOWN_COMMANDS or _MODULE_COMMAND.fullmatch(word) is not None
+    return word in _KNOWN_COMMANDS or word in _MODULE_COMMANDS
 
 
 def _statement(text: str) -> str:

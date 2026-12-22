@@ -111,6 +111,7 @@ def test_combined_command_string_records_command_only(provider, exporter):
             "SET ? ?\nZUNIONSTORE ? ?\nLCS ? ?\nJSON.SET ? ?\n? ?\n? ?",
         ),
         ("db.statement", "GET ?\nconfig get ?", "GET ?\nCONFIG GET ?"),
+        ("db.statement", "SET user\nJSON.JANESMITH v", "SET ?\n? ?"),
     ],
 )
 def test_rewrite_keeps_command_words_only(key, value, expected):
