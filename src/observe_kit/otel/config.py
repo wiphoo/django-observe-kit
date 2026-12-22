@@ -135,6 +135,9 @@ def _is_from_sentry_send(record: logging.LogRecord) -> bool:
     return (record.threadName or threading.current_thread().name) == _SENTRY_SENDER_THREAD
 
 
+_UNPRINTABLE = "<unprintable>"
+
+
 class _SafeOTelLogHandler(LoggingHandler):
     """LoggingHandler that sanitizes records and coerces extras into OTEL-safe values.
 
@@ -171,8 +174,11 @@ class _SafeOTelLogHandler(LoggingHandler):
         for key, value in list(vars(record).items()):
             if key.startswith("_") or key in LOG_RECORD_CORE_FIELDS:
                 continue
-            if not _is_otel_log_attribute_value(value):
-                setattr(record, key, repr(value))
+            try:
+                if not _is_otel_log_attribute_value(value):
+                    setattr(record, key, repr(value))
+            except Exception:  # noqa: BLE001 - too deep, or a failing ``repr``; never reach the caller
+                setattr(record, key, _UNPRINTABLE)
         # Make the body here what the SDK would make it, to replace surrogates in it.
         if record.args or not isinstance(record.msg, _BODY_TYPES):
             record.msg, record.args = record.getMessage(), None
@@ -241,8 +247,11 @@ class OTelLogRecordSanitizer(logging.Filter):
         for key, value in list(vars(record).items()):
             if key.startswith("_") or key in LOG_RECORD_CORE_FIELDS:
                 continue
-            if not _is_otel_log_attribute_value(value):
-                setattr(record, key, repr(value))
+            try:
+                if not _is_otel_log_attribute_value(value):
+                    setattr(record, key, repr(value))
+            except Exception:  # noqa: BLE001 - too deep, or a failing ``repr``; never reach the caller
+                setattr(record, key, _UNPRINTABLE)
         return True
 
 
