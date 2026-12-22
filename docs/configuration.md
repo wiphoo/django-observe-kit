@@ -28,6 +28,8 @@ OBSERVE_KIT = {
 
 When `INSTALLED_APPS` includes `observe_kit`, `ObserveKitConfig.ready()` auto-calls `configure_logging()`, `init_tracing()` (if `SERVICE_NAME` is set), and `init_sentry()` (if `SENTRY_DSN` is set).
 
+`init_redis()` and `init_postgres()` are not settings: call them yourself after Django setup. `init_redis()` takes `slow_ms`, `key_prefix` and `tracer_provider` arguments (see [Redis tracing](redis.md)).
+
 ## Key reference
 
 ### Service identity & exporters

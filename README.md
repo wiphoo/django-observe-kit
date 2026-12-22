@@ -37,6 +37,7 @@ Read all [known limitations](https://github.com/wiphoo/django-observe-kit/blob/m
 - **Tracing:** OpenTelemetry traces and log export over OTLP/HTTP, and an `X-Trace-Id` response header. Incoming trace headers are ignored unless `TRUST_INCOMING_TRACE_CONTEXT` is on.
 - **Metrics:** Prometheus request, in-flight request, latency and database metrics on `/metrics`.
 - **PostgreSQL tracing:** optional. `init_postgres()` adds a span for each query, with values replaced by `?`. [Details](https://github.com/wiphoo/django-observe-kit/blob/main/docs/postgres.md).
+- **Redis tracing:** optional. `init_redis()` traces, counts and times Redis commands and logs slow or failed ones, without recording keys or values. [Details](https://github.com/wiphoo/django-observe-kit/blob/main/docs/redis.md).
 - **Sentry:** error and transaction scrubbing at a configurable PII level. Sentry metrics and logs are disabled because they would bypass it.
 - **DRF, audit log and Wagtail:** optional integrations.
 
@@ -55,7 +56,7 @@ Read all [known limitations](https://github.com/wiphoo/django-observe-kit/blob/m
 pip install django-observe-kit
 ```
 
-For the Wagtail integration, install `"django-observe-kit[wagtail]"` instead. For [PostgreSQL tracing](https://github.com/wiphoo/django-observe-kit/blob/main/docs/postgres.md), install `"django-observe-kit[postgres]"`.
+For the Wagtail integration, install `"django-observe-kit[wagtail]"` instead. For [PostgreSQL tracing](https://github.com/wiphoo/django-observe-kit/blob/main/docs/postgres.md), install `"django-observe-kit[postgres]"`. For [Redis tracing](https://github.com/wiphoo/django-observe-kit/blob/main/docs/redis.md), install `"django-observe-kit[redis]"` and call `observe_kit.redis_integration.init_redis()` once after Django setup.
 
 Then call `observe_kit.postgres_integration.init_postgres()` once, after Django setup and before the first database connection (for example in `wsgi.py` after `get_wsgi_application()`). It needs `psycopg` or `psycopg2`, which your application installs itself, and raises `ConfigurationError` if neither is importable.
 
@@ -217,6 +218,7 @@ Audit rows are protected only against [ordinary ORM calls](https://github.com/wi
 - [Middleware reference](https://github.com/wiphoo/django-observe-kit/blob/main/docs/middleware.md)
 - [PII sanitization and known limitations](https://github.com/wiphoo/django-observe-kit/blob/main/docs/pii.md)
 - [PostgreSQL tracing](https://github.com/wiphoo/django-observe-kit/blob/main/docs/postgres.md): a span for each query
+- [Redis tracing](https://github.com/wiphoo/django-observe-kit/blob/main/docs/redis.md): spans, metrics and slow or failed command logs
 - [Multi-process servers](https://github.com/wiphoo/django-observe-kit/blob/main/docs/metrics-multiprocess.md): `/metrics` under gunicorn
 - [HyperDX quickstart](https://github.com/wiphoo/django-observe-kit/blob/main/docs/HYPERDX_QUICKSTART.md)
 - [Changelog](https://github.com/wiphoo/django-observe-kit/blob/main/CHANGELOG.md)
