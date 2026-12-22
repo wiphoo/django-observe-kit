@@ -183,7 +183,7 @@ At any Sentry level above `NONE`, in what you attach with `set_extra`, `set_cont
 **Still sent as is** (tested through `init_sentry()` at `BASIC` and `SENSITIVE`):
 
 - other names, such as `client_secret` or `user_password`, and `code`, `key`, `session` and `sig`;
-- a secret inside a string, such as `set_extra("note", "password=...")` (messages and the other places the [free-text rule](#credential-redaction-otel-sentry-and-audit-sinks) covers get its limited `password=...` redaction), serialized JSON, or the `repr()` the SDK makes of an object such as a dataclass that you attach before `before_send` (an object your hook adds is [filtered](#what-your-before_send-hook-may-add));
+- a secret inside a string can be sent as is, such as with `set_extra("note", "password=...")` (messages and the other places the [free-text rule](#credential-redaction-otel-sentry-and-audit-sinks) covers get its limited `password=...` redaction), serialized JSON, or the `repr()` the SDK makes of an object such as a dataclass that you attach before `before_send` (an object your hook adds is [filtered](#what-your-before_send-hook-may-add));
 - the fields of a namedtuple: the SDK sends it as a list, without field names.
 
 Event fields other than the ones listed above are not redacted by name, and attachments are sent as given. Remove secrets before you attach data. Adding an exact name to `EXTRA_DROP_HEADERS` extends removal to that name (for every sink). A log call's `extra` gets the [log rules](#log-data-in-sentry) first.
@@ -267,7 +267,7 @@ The same request can land in `logs` and `sentry` at the same time with different
 
 ## Known limitations
 
-Scrubbing works on field names and recognisable patterns. Treat it as a safety net, not a guarantee, and keep secrets out of what you send. The following are **not** protected, checked with default settings in 0.1.0 and updated for 0.5.0.
+Scrubbing works on field names and recognisable patterns. Treat it as a safety net, not a guarantee, and keep secrets out of what you send. The following are **not** protected, checked with default settings in 0.1.0 and updated for 0.6.0.
 
 ### Tracing
 
@@ -284,7 +284,7 @@ Scrubbing works on field names and recognisable patterns. Treat it as a safety n
 - **Source code lines** around each stack frame are sent, so a secret written as a literal in source can reach Sentry.
 - **Stack-frame local variables** are not sent by default (`init_sentry(include_local_variables=False)`; the `OBSERVE_KIT["SENTRY_DSN"]` auto-initialisation has no setting to turn them on). To send them, call `init_sentry(..., include_local_variables=True)` yourself, and leave the DSN out of `OBSERVE_KIT` and the `SENTRY_DSN` environment variable. The usual scrubbing then applies but **misses a lot**: for example names, a phone number in a variable not named `phone`, `client_secret`, and a secret inside a string are sent as is. `password` / `token` keys in a dict local are redacted by [credential name](#data-you-attach-to-sentry-yourself).
 - **Log data** is cleaned with the log record rules and has their gaps, plus those listed under [log data in Sentry](#log-data-in-sentry): `str()` and `repr()`, top-level `bytes` keys, data not built from a log record, your own `sentry_sdk.init()`, and SDK debug output.
-- **Credential names in data you attach** are redacted by [exact listed name only](#data-you-attach-to-sentry-yourself): other names, secrets inside strings or object `repr()`s, and namedtuple fields are sent as is.
+- **Credential names in data you attach** are redacted by [exact listed name only](#data-you-attach-to-sentry-yourself): other names and namedtuple fields are sent as is, and secrets inside strings or object `repr()`s can be too.
 - **`csrfmiddlewaretoken`** is not on the credential list, so a submitted form's CSRF token is sent in the request body. The log and audit sinks keep it too. `csrftoken` and `sessionid` nested inside data you attach or log are not redacted either.
 - **Cron check-ins** (`sentry_sdk.monitor`, `capture_checkin`) are still sent. They pass through your `before_send` hook (returning `None` drops them) and then the event scrubbing, which has the gaps listed here.
 - **Your own `sentry_sdk.init()` call** made after `init_sentry()`, with or without `data_collection`, replaces its client: neither Observe Kit's scrubbing nor the metrics and logs drop applies, and the SDK's defaults apply, which send local variables.

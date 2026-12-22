@@ -4,13 +4,11 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+## [0.6.0] - 2026-12-23
+
 ### Added
 
 - Redis support: `init_redis()` traces, measures and logs Redis commands. Install with `django-observe-kit[redis]`. See [Redis tracing](https://github.com/wiphoo/django-observe-kit/blob/main/docs/redis.md). It replaces OpenTelemetry Redis instrumentation set up earlier with `RedisInstrumentor().instrument()`, and raises `ConfigurationError` at startup while a client instrumented with `RedisInstrumentor().instrument_client()` exists. Cluster transaction pipelines (redis-py 6.2 or later) record `WATCH` and the commands run while watching, and a redirected cluster pipeline is counted once.
-
-### Fixed
-
-- OpenTelemetry log export: with the `logs` PII level `NONE`, a log call whose `extra` holds a value that Python cannot turn into text (nested too deeply, or an object whose `repr` fails) no longer raises into the application. The attribute is exported as `<unprintable>`. The OpenTelemetry log sanitizer filter (`OTelLogRecordSanitizer`) no longer raises for such an extra, at any PII level.
 
 ### Changed
 
@@ -18,6 +16,7 @@ All notable changes to this project will be documented in this file.
 
 ### Fixed
 
+- OpenTelemetry log export: with the `logs` PII level `NONE`, a log call whose `extra` holds a value that Python cannot turn into text (nested too deeply, or an object whose `repr` fails) no longer raises into the application. The attribute is exported as `<unprintable>`. The OpenTelemetry log sanitizer filter (`OTelLogRecordSanitizer`) no longer raises for such an extra, at any PII level.
 - Sentry events: credential redaction now covers every pair-list shape that later scrubbing already handled.
 - Sentry events: credential redaction now covers more value shapes.
 
