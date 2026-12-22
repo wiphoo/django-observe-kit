@@ -14,6 +14,7 @@ coerces non-OTEL-safe extras to ``repr()``.
 from __future__ import annotations
 
 import logging
+from typing import Any
 
 import pytest
 
@@ -139,3 +140,19 @@ def test_filter_coercion_matrix(value: object, expected_mutated: bool) -> None:
         assert record.payload == repr(value)
     else:
         assert record.payload == value
+
+
+def test_filter_never_raises_for_an_extra_that_cannot_be_turned_into_text() -> None:
+    class Broken:
+        def __repr__(self) -> str:
+            raise RuntimeError("broken repr")
+
+    deep: list[Any] = []
+    for _ in range(5000):
+        deep = [deep]
+    record = _make_record(first=Broken(), deep=deep, after=object())
+
+    assert OTelLogRecordSanitizer().filter(record) is True
+    assert record.first == "<unprintable>"
+    assert record.deep == "<unprintable>"
+    assert record.after.startswith("<object object")  # later keys still coerced
