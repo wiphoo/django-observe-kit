@@ -90,7 +90,8 @@ Both appear on `/metrics`.
 `MOVED` or `ASK` and redis-py sends them again one by one). While a cluster pipeline's
 `execute()` runs, OpenTelemetry instrumentation is suppressed so those resent commands get
 no spans; code that runs inside it, such as a response callback, and asyncio tasks it
-starts get no OpenTelemetry spans either. Other pipelines are not affected. A first word
+starts get no OpenTelemetry spans either, and no metric or log record of their own. Other
+pipelines are not affected. A first word
 that does not look like a command name is labelled `_OTHER`. At most 200 distinct `command` values are kept per
 process; later new values share one overflow label.
 
