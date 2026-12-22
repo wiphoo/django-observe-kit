@@ -233,3 +233,25 @@ def test_a_value_that_cannot_be_walked_never_raises_into_the_caller(call: Any) -
     exported, _ = _export(call, lambda log: log.info("neighbour"), encode=False)
 
     assert exported[-1].body == "neighbour"
+
+
+class _BrokenStr:
+    def __repr__(self) -> str:
+        raise RuntimeError("broken repr")
+
+
+@pytest.mark.parametrize(
+    "extra",
+    [{"value": _deep()}, {"value": _BrokenStr()}, {"value": {"k": _BrokenStr()}}],
+    ids=["too-deep", "broken-repr", "nested-broken-repr"],
+)
+def test_an_extra_that_cannot_be_turned_into_text_never_raises_into_the_caller(
+    extra: dict[str, Any],
+) -> None:
+    exported, _ = _export(
+        lambda log: log.info("message", extra=extra),
+        lambda log: log.info("neighbour"),
+        encode=False,
+    )
+
+    assert exported[-1].body == "neighbour"
