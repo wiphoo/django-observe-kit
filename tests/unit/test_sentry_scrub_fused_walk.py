@@ -133,3 +133,26 @@ def test_pair_list_is_handled_the_same_on_both_paths(
     other = run({b"marker": 1})
     assert other == run({})
     assert "0812345678" not in repr(other)
+
+
+@pytest.mark.parametrize(
+    "names",
+    [
+        pytest.param(["password"], id="variant-a"),
+        pytest.param([b"password"], id="variant-b"),
+        pytest.param([bytearray(b"password")], id="variant-c"),
+        pytest.param([b"password", "password"], id="variant-d"),
+    ],
+)
+@pytest.mark.parametrize("nested", [False, True], ids=["shape-a", "shape-b"])
+@pytest.mark.parametrize("place", sorted(_PLACES))
+def test_credential_pairs_are_redacted_on_both_paths(place: str, nested: bool, names: Any) -> None:
+    def run(mark: Dict[Any, Any]) -> Any:
+        pairs: Any = [[name, "s3cret"] for name in names] + [["k", "v"]]
+        data = {"a": {"Tags": [["w", pairs]] if nested else pairs}}
+        event = _PLACES[place](data, mark)
+        return _without_marker(config.scrub_event(event, level=PiiLevel.BASIC))
+
+    other = run({b"marker": 1})
+    assert other == run({})
+    assert "s3cret" not in repr(other)

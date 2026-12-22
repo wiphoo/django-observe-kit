@@ -23,11 +23,11 @@ def scrub_span_text(value: str) -> str:
     Lone surrogates become U+FFFD at every level: one would fail the batch export.
     """
     try:
-        value = replace_surrogates(value)
+        text: str = replace_surrogates(value)
         level = get_pii_config().get_level(PII_SINK_OTEL)
         if level == PiiLevel.NONE:
-            return value
-        return _Scrubber(level).text(value)
+            return text
+        return _Scrubber(level).text(text)
     except Exception:  # noqa: BLE001 - never raise into the request, never emit raw
         return BODY_REDACTED
 
