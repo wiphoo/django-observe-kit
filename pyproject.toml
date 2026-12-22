@@ -68,6 +68,7 @@ postgres = [
     "opentelemetry-instrumentation-psycopg>=0.66b2",
     "opentelemetry-instrumentation-psycopg2>=0.66b2",
 ]
+redis = ["redis>=5.0", "opentelemetry-instrumentation-redis>=0.66b2", "wrapt"]
 
 [project.urls]
 Homepage = "https://github.com/wiphoo/django-observe-kit"
@@ -126,6 +127,10 @@ dev = [
     "wagtail>=7.4.3",
     "opentelemetry-instrumentation-psycopg>=0.66b2",
     "opentelemetry-instrumentation-psycopg2>=0.66b2",
+    "redis>=5.0",
+    "fakeredis>=2.20",
+    "opentelemetry-instrumentation-redis>=0.66b2",
+    "wrapt",
 ]
 
 [tool.mypy]

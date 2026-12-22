@@ -15,6 +15,8 @@ DRF, and Wagtail — with PII-aware defaults.
   and the [known limitations](pii.md#known-limitations).
 - **[PostgreSQL tracing](postgres.md)** — a span for each query, with values
   replaced by `?`.
+- **[Redis tracing](redis.md)** — spans, metrics and slow or failed command logs for
+  Redis, without keys or values.
 - **[Multi-process servers](metrics-multiprocess.md)** — correct `/metrics` under
   gunicorn with `PROMETHEUS_MULTIPROC_DIR`.
 - **[HyperDX + ClickHouse Quickstart](HYPERDX_QUICKSTART.md)** — get traces and
