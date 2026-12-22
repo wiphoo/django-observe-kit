@@ -10,7 +10,7 @@ All notable changes to this project will be documented in this file.
 
 ### Fixed
 
-- OpenTelemetry log export: with the `logs` PII level `NONE`, a log call whose `extra` holds a value that Python cannot turn into text (nested too deeply, or an object whose `repr` fails) no longer raises into the application. The attribute is exported as `<unprintable>`.
+- OpenTelemetry log export: with the `logs` PII level `NONE`, a log call whose `extra` holds a value that Python cannot turn into text (nested too deeply, or an object whose `repr` fails) no longer raises into the application. The attribute is exported as `<unprintable>`. The OpenTelemetry log sanitizer filter (`OTelLogRecordSanitizer`) no longer raises for such an extra, at any PII level.
 
 ### Changed
 

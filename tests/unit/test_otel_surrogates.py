@@ -246,12 +246,17 @@ class _BrokenStr:
     ids=["too-deep", "broken-repr", "nested-broken-repr"],
 )
 def test_an_extra_that_cannot_be_turned_into_text_never_raises_into_the_caller(
-    extra: dict[str, Any],
+    extra: dict[str, Any], level: str
 ) -> None:
     exported, _ = _export(
-        lambda log: log.info("message", extra=extra),
+        lambda log: log.info("message", extra={**extra, "after": object()}),
         lambda log: log.info("neighbour"),
         encode=False,
     )
 
     assert exported[-1].body == "neighbour"
+    if level != "NONE":  # above NONE a placeholder record is exported instead
+        return
+    assert exported[0].body == "message"
+    assert exported[0].attributes["value"] == "<unprintable>"
+    assert str(exported[0].attributes["after"]).startswith("<object object")  # still coerced
