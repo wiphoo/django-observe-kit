@@ -4,6 +4,7 @@ Events go through the real SDK (scope APIs, serializer, ``EventScrubber``) into 
 capturing transport.
 """
 
+import ast
 import copy
 import dataclasses
 import enum
@@ -611,3 +612,304 @@ def test_span_data_and_frame_vars_are_redacted() -> None:
     }
 
     assert SECRET not in str(scrub_event(event))
+
+
+class _Quoted:
+    def __repr__(self) -> str:
+        return "<User: O'Brien>"
+
+
+def _wrap(depth: int, node: Any, pairs: bool) -> Any:
+    for _ in range(depth):
+        node = [["w", node]] if pairs else {"w": node}
+    return node
+
+
+@pytest.mark.parametrize("level", LEVELS)
+@pytest.mark.parametrize("depth", range(8))
+@pytest.mark.parametrize(
+    "form",
+    [
+        pytest.param(lambda: [["password", SECRET], ["k", "v"]], id="variant-a"),
+        pytest.param(lambda: {"password": SECRET}, id="variant-b"),
+        pytest.param(lambda: [_Quoted(), {"password": SECRET}], id="variant-c"),
+        pytest.param(lambda: [_Quoted(), ["password", SECRET]], id="variant-d"),
+    ],
+)
+def test_credential_redaction_through_the_sdk(
+    form: Callable[[], Any], depth: int, level: PiiLevel
+) -> None:
+    data = _wrap(depth, form(), isinstance(form(), list))
+
+    for attach in (
+        lambda s: s.set_extra("form", data),
+        lambda s: s.set_context("c", {"form": data}),
+        lambda s: sentry_sdk.add_breadcrumb(data={"form": data}),
+    ):
+        (sent,) = _capture(attach, level)
+        assert SECRET not in json.dumps(sent)
+
+
+_TEXTS = [
+    pytest.param("{'password': 'SECRETVALUE'}", id="variant-a"),
+    pytest.param('{"password": "SECRETVALUE"}', id="variant-b"),
+    pytest.param("{'password': 'SECRETVALUE', 'k': 'v'}", id="variant-c"),
+    pytest.param("[['password', 'SECRETVALUE'], ['k', 'v']]", id="variant-d"),
+    pytest.param("[(b'password', b'SECRETVALUE')]", id="variant-e"),
+    pytest.param("{'a': {'Token': ['SECRETVALUE']}, 'k': 1}", id="variant-f"),
+    pytest.param("[['api_key', 'SECRETVALUE", id="variant-g"),
+    pytest.param("{'password': 'a\\'SECRETVALUE'}", id="variant-h"),
+    pytest.param("  [['password', 'SECRETVALUE']]", id="variant-i"),
+    pytest.param("[[bytearray(b'password'), 'SECRETVALUE']]", id="variant-j"),
+]
+
+
+@pytest.mark.parametrize("text", _TEXTS)
+def test_credential_redaction_variants_a(text: str) -> None:
+    event: Event = {
+        "extra": {"form": text},
+        "exception": {"values": [{"stacktrace": {"frames": [{"vars": {"f": text}}]}}]},
+    }
+
+    out = scrub_event(event)
+
+    assert "SECRETVALUE" not in str(out)
+    assert scrub_event(out) == out
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        pytest.param("{'password': 'x', 'k': ['a', 'b'], 'z': 1}", id="variant-a"),
+        pytest.param("[['password', 'x'], ['k', 'v']]", id="variant-b"),
+        pytest.param("{'a': {'token': ['x', 'y']}, 'k': (1, 2)}", id="variant-c"),
+    ],
+)
+def test_redaction_keeps_structure(text: str) -> None:
+    out = scrub_event({"extra": {"form": text}})["extra"]["form"]
+
+    before, after = ast.literal_eval(text), ast.literal_eval(out)
+    assert type(after) is type(before)
+    assert len(after) == len(before)
+    if isinstance(before, dict):
+        assert after.keys() == before.keys()
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        pytest.param("plain text mentioning the password policy", id="variant-a"),
+        pytest.param("[1, 2, 3]", id="variant-b"),
+        pytest.param("{'user': 'x', 'k': 'v'}", id="variant-c"),
+        pytest.param("['password']", id="variant-d"),
+        pytest.param("{'password': ''}", id="variant-e"),
+        pytest.param("{'password': None}", id="variant-f"),
+        pytest.param("password: 'x'", id="variant-g"),
+    ],
+)
+def test_unchanged_cases(text: str) -> None:
+    assert scrub_event({"extra": {"form": text}})["extra"]["form"] == text
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        pytest.param('{"password": "x", "status": "ok"}', id="variant-a"),
+        pytest.param('{"a": {"token": "x"}, "k": [1, 2]}', id="variant-b"),
+    ],
+)
+def test_redaction_output_stays_well_formed(text: str) -> None:
+    out = scrub_event({"extra": {"form": text}})["extra"]["form"]
+
+    assert "x" not in out.replace("password", "").replace("token", "")
+    assert json.loads(out).keys() == json.loads(text).keys()
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        pytest.param('{"field": "password", "status": "ok"}', id="variant-a"),
+        pytest.param("{'field': 'token', 'status': 'ok'}", id="variant-b"),
+        pytest.param("['a', 'password', 'b']", id="variant-c"),
+        pytest.param('{"message": "Set \'password\': true", "status": "ok"}', id="variant-f"),
+    ],
+)
+def test_unchanged_cases_b(text: str) -> None:
+    assert scrub_event({"extra": {"form": text}})["extra"]["form"] == text
+
+
+def test_credential_redaction_variants_c() -> None:
+    event: Event = {"extra": {"form": [["custom", {"api_key": SECRET}], "junk"]}}
+
+    out = scrub_event(event, extra_mask=frozenset({"custom"}))
+
+    assert SECRET not in str(out)
+
+
+@pytest.mark.parametrize("place", ["extra", "contexts", "user", "tags"])
+@pytest.mark.parametrize(
+    "form",
+    [
+        pytest.param(lambda: [["password", SECRET], "junk"], id="variant-a"),
+        pytest.param(lambda: [["password", SECRET], 5], id="variant-b"),
+        pytest.param(lambda: [["password", SECRET], [1, 2]], id="variant-c"),
+        pytest.param(lambda: [["password", SECRET], ["a", "b", "c"]], id="variant-d"),
+        pytest.param(lambda: [["password", SECRET], [None, "v"]], id="variant-e"),
+        pytest.param(lambda: [("password", SECRET), "junk"], id="variant-f"),
+        pytest.param(lambda: {("password", SECRET), ("k", "v")}, id="variant-g"),
+        pytest.param(lambda: frozenset({("password", SECRET)}), id="variant-h"),
+        pytest.param(lambda: ["junk", ["w", [["password", SECRET], 5]]], id="variant-i"),
+    ],
+)
+def test_credential_redaction_variants_b(place: str, form: Callable[[], Any]) -> None:
+    event: Event = {place: {"a": {"Tags": form()}}}
+
+    out = scrub_event(event)
+
+    assert SECRET not in str(out)
+    assert scrub_event(out) == out
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        pytest.param("[<User: O'Brien>, {'password': 'SECRETVALUE'}]", id="variant-a"),
+        pytest.param("[<User: O'Brien>, ['password', 'SECRETVALUE']]", id="variant-b"),
+        pytest.param("[Don't, ('password', 'SECRETVALUE')]", id="variant-c"),
+        pytest.param("{'a': <Foo it's>, 'password': 'SECRETVALUE'}", id="variant-d"),
+        pytest.param("{\"msg\": \"x, 'password': 'SECRETVALUE'}", id="variant-e"),
+        pytest.param('{\'msg\': \'x, "password": "SECRETVALUE"}', id="variant-f"),
+        pytest.param(
+            "{'api_key': <Credential: O'Brien>, 'token': 'SECRETVALUE', 'status': 'ok'}",
+            id="variant-g",
+        ),
+        pytest.param("[('token', <Foo it's>), ('password', 'SECRETVALUE')]", id="variant-h"),
+        pytest.param('["password", "SECRETVALUE", "email"]', id="variant-k"),
+        pytest.param("[('token', 'SECRETVALUE', 'b')]", id="variant-l"),
+        pytest.param("[['password', 'SECRETVALUE', 0], ['k', 'v']]", id="variant-m"),
+        pytest.param(
+            "{'api_key': <Credential: prefix, SECRETVALUE>, 'status': 'ok'}", id="variant-i"
+        ),
+        pytest.param("[['token', <Credential: a, b, SECRETVALUE>], ['k', 'v']]", id="variant-j"),
+        pytest.param("{'api_key': [<Credential: ]SECRETVALUE>], 'status': 'ok'}", id="variant-n"),
+        pytest.param("{'api_key': (<Credential: )SECRETVALUE>), 'status': 'ok'}", id="variant-o"),
+        pytest.param("{'api_key': {<Credential: }SECRETVALUE>}, 'status': 'ok'}", id="variant-p"),
+        pytest.param("{'api_key': <Credential: [SECRETVALUE>, 'status': 'ok'}", id="variant-q"),
+        pytest.param(
+            "{'api_key': <Credential: prefix > SECRETVALUE>, 'status': 'ok'}", id="variant-r"
+        ),
+        pytest.param("{'api_key': <C: a >, b >, SECRETVALUE>, 'status': 'ok'}", id="variant-s"),
+        pytest.param("{'api_key': <Credential: ]SECRETVALUE>, 'status': 'ok'}", id="variant-t"),
+        pytest.param("{'x': <User: 'friend>, 'api_key': 'SECRETVALUE'}", id="variant-u"),
+        pytest.param("[('x', <User: \"friend>), ('api_key', 'SECRETVALUE')]", id="variant-v"),
+        pytest.param("{'a': 1 < 2, 'api_key': 'SECRETVALUE'}", id="variant-w"),
+        pytest.param("{'x': <User: friend, 'api_key': 'SECRETVALUE'}", id="variant-x"),
+        pytest.param("{'api_key': [<Credential: prefix > ]SECRETVALUE>]}", id="variant-y"),
+        pytest.param("{'api_key': (<C: a > )SECRETVALUE>), 'status': 'ok'}", id="variant-z"),
+        pytest.param("[['token', [<C: a > ]SECRETVALUE>]], ['k', 'v']]", id="variant-za"),
+    ],
+)
+def test_credential_redaction_variants_d(text: str) -> None:
+    out = scrub_event({"extra": {"form": text}})
+
+    form = out["extra"]["form"]
+    assert form.count("[Filtered]") >= 1
+
+    assert "SECRETVALUE" not in str(out)
+    assert scrub_event(out) == out
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        '{"password": ["<"], "status": "ok"}',
+        "{'password': ['a < b', 'c'], 'status': 'ok'}",
+        "{'password': ('<', '>'), 'status': 'ok'}",
+        "[['token', ['<x']], ['status', 'ok']]",
+    ],
+)
+def test_sibling_fields_survive_a_redacted_container(text: str) -> None:
+    form = scrub_event({"extra": {"form": text}})["extra"]["form"]
+
+    assert "[Filtered]" in form
+    assert "ok" in form
+
+
+def _grows_linearly(make: Callable[[int], str], small: int, runs: int = 2) -> None:
+    import time
+
+    def best(size: int) -> float:
+        text = make(size)
+        spans = []
+        for _ in range(runs):
+            started = time.perf_counter()
+            scrub_event({"extra": {"form": text}})
+            spans.append(time.perf_counter() - started)
+        return min(spans)
+
+    assert best(small * 4) < best(small) * 8  # linear is about 4x, quadratic about 16x
+
+
+def test_text_scan_is_linear_for_nested_sequences() -> None:
+    _grows_linearly(lambda n: '["password", ' * n + '"x"' + ", 0]" * n, 5_000)
+
+
+@pytest.mark.parametrize(
+    "unit",
+    [
+        pytest.param("['password', ", id="variant-a"),
+        pytest.param("['password', 'x'], ", id="variant-b"),
+        pytest.param("'password': 'x', ", id="variant-c"),
+        pytest.param("O'Brien ['password', 'x'] ", id="variant-d"),
+        pytest.param("['password', ['a', 'b'], ", id="variant-e"),
+        pytest.param("{'a': <Foo {'password': 'x'}>, ", id="variant-f"),
+    ],
+)
+def test_text_scan_is_linear(unit: str) -> None:
+    _grows_linearly(lambda n: "[" + unit * (n // len(unit)), 500_000)
+
+
+class _Shown:
+    def __init__(self, text: str) -> None:
+        self.text = text
+
+    def __repr__(self) -> str:
+        return self.text
+
+
+@pytest.mark.parametrize("depth", [5, 8])
+@pytest.mark.parametrize(
+    "shown",
+    [
+        pytest.param("<Foo {'password': 'SECRETVALUE'}>", id="variant-a"),
+        pytest.param("<Req headers={'token': 'SECRETVALUE'} x=1>", id="variant-b"),
+        pytest.param("<Foo [['password', 'SECRETVALUE']]>", id="variant-c"),
+        pytest.param("<Foo {'password': {'k': 'SECRETVALUE'}}>", id="variant-d"),
+    ],
+)
+def test_nested_credentials_in_attached_objects_are_redacted(shown: str, depth: int) -> None:
+    value: Any = [_Shown(shown)]
+    for _ in range(depth):
+        value = {"w": value}
+
+    (sent,) = _capture(lambda s: s.set_extra("form", value))
+
+    assert "SECRETVALUE" not in json.dumps(sent)
+
+
+@pytest.mark.parametrize(
+    "text",
+    [
+        "[<Foo {'password': 'SECRETVALUE'}>]",
+        "{'a': <Req headers={'token': 'SECRETVALUE'} x=1>}",
+        "[<Foo [['password', 'SECRETVALUE']]>]",
+        "{'a': <Foo {'password': {'k': 'SECRETVALUE'}}>, 'b': 1}",
+        "[<Foo {'password': 'SE,CRETVALUE'}>, 'z']",
+        "{'x': <User: 'friend>, 'api_key': 'SECRETVALUE'}",
+    ],
+)
+def test_nested_credentials_in_serialized_text_are_redacted(text: str) -> None:
+    out = scrub_event({"extra": {"form": text}})
+
+    assert "SECRETVALUE" not in str(out)
+    assert "CRETVALUE" not in str(out)

@@ -19,6 +19,7 @@ All notable changes to this project will be documented in this file.
 ### Fixed
 
 - Sentry events: credential redaction now covers every pair-list shape that later scrubbing already handled.
+- Sentry events: credential redaction now covers more value shapes.
 
 ## [0.5.0] - 2026-12-20
 
