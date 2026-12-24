@@ -303,7 +303,7 @@ def test_colliding_key_suffixes_are_unchanged(work: Any) -> None:
     ]
 
 
-def test_none_level_bad_format_behaves_as_without_sanitization(outputs: Outputs) -> None:
+def test_none_level_bad_format_never_raises_into_the_caller(outputs: Outputs) -> None:
     set_pii_config(PiiConfig(levels={"logs": "NONE"}))
     record = logging.makeLogRecord(
         {"name": "app.bad", "levelname": "INFO", "levelno": 20, "msg": "%d", "args": ("x",)}
@@ -311,10 +311,9 @@ def test_none_level_bad_format_behaves_as_without_sanitization(outputs: Outputs)
     (otel_handler,) = [
         h for h in logging.getLogger().handlers if isinstance(h, _SafeOTelLogHandler)
     ]
-    # The SDK handler lets the formatting error through; nothing is exported.
-    with pytest.raises(TypeError):
-        otel_handler.handle(record)
-    assert outputs.otel_records() == []
+    # Formerly the formatting error reached the caller; now a placeholder is exported.
+    otel_handler.handle(record)
+    assert [r.body for r in outputs.otel_records()] == ["<unprintable>"]
 
 
 class _CountingMapping(collections.abc.Mapping):  # type: ignore[type-arg]

@@ -4,6 +4,12 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+### Fixed
+
+- OpenTelemetry log export: with the `logs` PII level `NONE`, a log call whose message cannot be formatted (a bad format string, the wrong number of arguments, or an argument whose `__str__` or `__repr__` fails or that is nested too deeply) no longer raises into the application. The message is exported as `<unprintable>`. Before, these errors reached the caller at `NONE`.
+- OpenTelemetry log export: with the `logs` PII level `NONE`, `logger.exception()` no longer raises into the application when the exception's first argument cannot be turned into text. The record is exported with the exception type only, without the exception message or stack trace.
+- OpenTelemetry log export: with the `logs` PII level `NONE`, a log record class installed with `logging.setLogRecordFactory` whose `getMessage()` raises, or a handler formatter whose `format()` raises, no longer raises into the application. The record is exported with the body `<unprintable>`. Above `NONE`, a record whose formatter fails is now exported with that body instead of being dropped.
+
 ## [0.6.0] - 2026-12-23
 
 ### Added

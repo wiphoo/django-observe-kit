@@ -181,13 +181,35 @@ class _SafeOTelLogHandler(LoggingHandler):
                 setattr(record, key, _UNPRINTABLE)
         # Make the body here what the SDK would make it, to replace surrogates in it.
         if record.args or not isinstance(record.msg, _BODY_TYPES):
-            record.msg, record.args = record.getMessage(), None
+            try:
+                record.msg = record.getMessage()
+            except Exception:  # noqa: BLE001 - bad format, failing ``__str__``, too deep; never reach the caller
+                record.msg = _UNPRINTABLE
+            record.args = None
         record.msg = replace_surrogates(record.msg)
         record.name = replace_surrogates(record.name)
         record.levelname = replace_surrogates(record.levelname)
         super().emit(record)
 
+    def format(self, record: logging.LogRecord) -> str:
+        # The SDK formats the body with this handler's formatter; a failing one must not
+        # reach the caller, and its output for such a record is not safe to export.
+        try:
+            return super().format(record)
+        except Exception:  # noqa: BLE001
+            return _UNPRINTABLE
+
     def _translate(self, record: logging.LogRecord) -> Any:
+        try:
+            return self._translate_body(record)
+        except Exception:  # noqa: BLE001 - e.g. a record class whose ``getMessage`` raises
+            # Nothing was exported yet (the SDK translates before it emits): export a
+            # placeholder record instead, with no text taken from the failing one.
+            fallback = redacted_record(record)
+            fallback.msg = _UNPRINTABLE
+            return self._translate_body(fallback)
+
+    def _translate_body(self, record: logging.LogRecord) -> Any:
         body = record.msg
         if (
             self.formatter
@@ -208,7 +230,19 @@ class _SafeOTelLogHandler(LoggingHandler):
     def _get_attributes(self, record: logging.LogRecord) -> Any:
         # Private SDK hook: the only place that also sees what it takes from ``exc_info``.
         # It returns ``attributes`` (SDK < 1.46) or ``(attributes, event_name)``.
-        result = super()._get_attributes(record)
+        try:
+            result = super()._get_attributes(record)
+        except Exception:  # noqa: BLE001 - e.g. an exception whose first argument has a failing __str__
+            # Never raise into the caller: export without the exception message and stack
+            # trace (they need that text), keeping only the exception type.
+            exc_type = record.exc_info[0] if record.exc_info else None
+            bare = copy.copy(record)
+            bare.exc_info = None
+            result = super()._get_attributes(bare)
+            if exc_type is not None:
+                (result[0] if isinstance(result, tuple) else result)["exception.type"] = (
+                    exc_type.__qualname__
+                )
         if isinstance(result, tuple):
             return (replace_surrogates(result[0]), *result[1:])
         return replace_surrogates(result)
