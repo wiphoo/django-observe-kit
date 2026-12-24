@@ -22,6 +22,7 @@ from opentelemetry.sdk.trace.export import SimpleSpanProcessor
 from opentelemetry.sdk.trace.export.in_memory_span_exporter import InMemorySpanExporter
 
 from observe_kit.context import get_request_context, reset_request_context, set_request_context
+from observe_kit.log_sanitize import _PLACEHOLDER
 from observe_kit.otel.config import SpanNamer, _SafeOTelLogHandler, enrich_span
 from observe_kit.otel.middleware import TraceContextMiddleware
 from observe_kit.otel.sanitize import record_context_exit_exception
@@ -54,7 +55,10 @@ class _Unprintable:
 
 
 def _export(
-    *calls: Any, name: str = "surrogate-test", encode: bool = True
+    *calls: Any,
+    name: str = "surrogate-test",
+    encode: bool = True,
+    formatter: logging.Formatter | None = None,
 ) -> tuple[list[Any], list[logging.LogRecord]]:
     """Log through the real handler; return the exported records and what others got."""
     exporter = LogExporter()
@@ -64,7 +68,9 @@ def _export(
     other = logging.Handler()
     other.emit = seen.append  # type: ignore[method-assign]
     log = logging.getLogger(name)
-    log.handlers = [_SafeOTelLogHandler(logger_provider=provider), other]
+    handler = _SafeOTelLogHandler(logger_provider=provider)
+    handler.setFormatter(formatter)
+    log.handlers = [handler, other]
     log.propagate = False
     log.setLevel(logging.DEBUG)
     try:
@@ -211,9 +217,9 @@ def test_keys_that_become_equal_keep_every_entry(message: Any) -> None:
     assert sorted(record.body.values()) == [1, 2, 3]
 
 
-def _deep() -> list[Any]:
+def _deep(depth: int = 5000) -> list[Any]:
     node: list[Any] = []
-    for _ in range(5000):
+    for _ in range(depth):
         node = [node]
     return node
 
@@ -260,3 +266,125 @@ def test_an_extra_that_cannot_be_turned_into_text_never_raises_into_the_caller(
     assert exported[0].body == "message"
     assert exported[0].attributes["value"] == "<unprintable>"
     assert str(exported[0].attributes["after"]).startswith("<object object")  # still coerced
+
+
+class _BrokenStrOnly:
+    def __str__(self) -> str:
+        raise RuntimeError("broken str")
+
+
+@pytest.mark.parametrize(
+    "call",
+    [
+        lambda log: log.info("value %s", _BrokenStrOnly()),
+        lambda log: log.info("value %s", _BrokenStr()),
+        lambda log: log.info("%d", "x"),
+        lambda log: log.info("%s %s", "only one"),
+        lambda log: log.info("no placeholder", "extra arg"),
+        lambda log: log.info("value %s", _deep(200_000)),
+        lambda log: log.info(_BrokenStrOnly()),
+    ],
+    ids=[
+        "broken-str-arg",
+        "broken-repr-arg",
+        "bad-format",
+        "too-few-args",
+        "too-many-args",
+        "too-deep-arg",
+        "broken-str-message",
+    ],
+)
+def test_a_message_that_cannot_be_formatted_never_raises_into_the_caller(
+    call: Any, level: str
+) -> None:
+    exported, _ = _export(call, lambda log: log.info("neighbour"), encode=False)
+
+    assert exported[-1].body == "neighbour"
+    # NONE exports a fixed placeholder. Above NONE the sanitizer decides, as before: its
+    # placeholder, or the scrubbed text when it can format the message itself.
+    (broken,) = exported[:-1]
+    if level == "NONE":
+        assert broken.body == "<unprintable>"
+    else:
+        assert broken.body == _PLACEHOLDER or str(broken.body).startswith("value ")
+
+
+class _BrokenStrError(Exception):
+    def __str__(self) -> str:
+        raise RuntimeError("broken str")
+
+
+def _raise_and_log(exc: BaseException, message: str = "failed", *args: Any) -> Any:
+    def call(log: logging.Logger) -> None:
+        try:
+            raise exc
+        except BaseException:
+            log.exception(message, *args, stack_info=True)
+
+    return call
+
+
+@pytest.mark.parametrize(
+    "call",
+    [
+        _raise_and_log(ValueError(_BrokenStrOnly())),
+        _raise_and_log(ValueError("fine"), "value %s", _BrokenStrOnly()),
+        _raise_and_log(ValueError(_BrokenStrOnly()), "bad format %d", "x"),
+    ],
+    ids=["first-arg-broken-str", "broken-str-message-arg", "bad-format"],
+)
+def test_logging_an_exception_with_unprintable_text_never_raises_into_the_caller(
+    call: Any, level: str
+) -> None:
+    exported, _ = _export(call, lambda log: log.info("neighbour"), encode=False)
+
+    assert exported[-1].body == "neighbour"
+    (failed,) = exported[:-1]
+    assert "broken str" not in str(failed.attributes)
+    assert "broken str" not in str(failed.body)
+    if level == "NONE":
+        assert failed.attributes["exception.type"] in {"ValueError", "_BrokenStrError"}
+
+
+class _BadGetMessageRecord(logging.LogRecord):
+    def getMessage(self) -> str:  # noqa: N802
+        raise RuntimeError("broken getMessage SECRET")
+
+
+class _BadFormatter(logging.Formatter):
+    def format(self, record: logging.LogRecord) -> str:
+        raise RuntimeError("broken format SECRET")
+
+
+def test_a_record_class_whose_getmessage_raises_never_raises_into_the_caller(level: str) -> None:
+    original = logging.getLogRecordFactory()
+    logging.setLogRecordFactory(
+        lambda *a, **k: _BadGetMessageRecord(*a, **k)  # type: ignore[no-untyped-call]
+    )
+    try:
+        exported, seen = _export(
+            lambda log: log.info("hello %s", "SECRET"),
+            lambda log: log.info("neighbour"),
+            encode=False,
+        )
+    finally:
+        logging.setLogRecordFactory(original)
+
+    assert len(exported) == 2  # each exactly once
+    assert "SECRET" not in str(exported[0].body) + str(exported[0].attributes)
+    assert exported[0].body == ("<unprintable>" if level == "NONE" else _PLACEHOLDER)
+    assert seen[0].msg == "hello %s"  # the caller's record is not changed
+
+
+def test_a_handler_formatter_that_raises_never_raises_into_the_caller() -> None:
+    exported, seen = _export(
+        lambda log: log.info("hello %s", "SECRET"),
+        lambda log: log.info("neighbour"),
+        encode=False,
+        formatter=_BadFormatter(),
+    )
+
+    assert len(exported) == 2  # each exactly once
+    assert exported[0].body == "<unprintable>"
+    assert "SECRET" not in str(exported[0].attributes)
+    assert seen[0].msg == "hello %s"
