@@ -84,6 +84,95 @@ services:
     networks:
       - observe_kit-network
 
+  # Redis (standalone, no password) for tests/integration/test_redis_live.py
+  redis:
+    image: redis:7-alpine
+    container_name: observe_kit-redis
+    command: ["redis-server", "--save", "", "--appendonly", "no"]
+    ports:
+      - "127.0.0.1:${OBSERVE_KIT_INTEGRATION_REDIS_PORT:-26379}:6379"
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+    restart: unless-stopped
+    logging:
+      driver: "json-file"
+      options:
+        max-size: "10m"
+        max-file: "3"
+        tag: "{{.Name}}"
+    labels:
+      - "observe-kit.service=redis"
+      - "observe-kit.purpose=cache"
+    networks:
+      - observe_kit-network
+
+  # Redis with a password (AUTH tests); the password is a test value, not a secret
+  redis-auth:
+    image: redis:7-alpine
+    container_name: observe_kit-redis-auth
+    command: ["redis-server", "--save", "", "--appendonly", "no", "--requirepass", "observe-kit-test-pw"]
+    ports:
+      - "127.0.0.1:${OBSERVE_KIT_INTEGRATION_REDIS_AUTH_PORT:-26380}:6379"
+    healthcheck:
+      test: ["CMD", "redis-cli", "-a", "observe-kit-test-pw", "--no-auth-warning", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+    restart: unless-stopped
+    logging:
+      driver: "json-file"
+      options:
+        max-size: "10m"
+        max-file: "3"
+        tag: "{{.Name}}"
+    labels:
+      - "observe-kit.service=redis"
+      - "observe-kit.purpose=auth"
+    networks:
+      - observe_kit-network
+
+  # Redis Cluster: one container, three masters on ports CP..CP+2. The container and
+  # host port numbers must match, because nodes announce 127.0.0.1:<port> to clients.
+  redis-cluster:
+    image: redis:7-alpine
+    container_name: observe_kit-redis-cluster
+    init: true  # PID 1 that handles SIGTERM, so `down` does not wait out the 10 s grace period
+    ports:
+      - "127.0.0.1:${OBSERVE_KIT_INTEGRATION_REDIS_CLUSTER_PORT:-27001}-${OBSERVE_KIT_INTEGRATION_REDIS_CLUSTER_PORT_END:-27003}:${OBSERVE_KIT_INTEGRATION_REDIS_CLUSTER_PORT:-27001}-${OBSERVE_KIT_INTEGRATION_REDIS_CLUSTER_PORT_END:-27003}"
+    environment:
+      - CP=${OBSERVE_KIT_INTEGRATION_REDIS_CLUSTER_PORT:-27001}
+    command:
+      - sh
+      - -c
+      - |
+        for i in 0 1 2; do
+          p=$$((CP + i))
+          redis-server --port $$p --cluster-enabled yes --cluster-config-file /data/nodes-$$p.conf --cluster-announce-ip 127.0.0.1 --cluster-node-timeout 5000 --save "" --appendonly no --daemonize yes > /dev/null
+        done
+        until redis-cli -p $$((CP + 2)) ping > /dev/null 2>&1; do sleep 0.2; done
+        redis-cli --cluster create 127.0.0.1:$$CP 127.0.0.1:$$((CP + 1)) 127.0.0.1:$$((CP + 2)) --cluster-replicas 0 --cluster-yes > /dev/null
+        exec tail -f /dev/null
+    healthcheck:
+      test: ["CMD-SHELL", "redis-cli -p $$CP cluster info | grep -q cluster_state:ok"]
+      interval: 2s
+      timeout: 3s
+      retries: 30
+    restart: unless-stopped
+    logging:
+      driver: "json-file"
+      options:
+        max-size: "10m"
+        max-file: "3"
+        tag: "{{.Name}}"
+    labels:
+      - "observe-kit.service=redis"
+      - "observe-kit.purpose=cluster"
+    networks:
+      - observe_kit-network
+
   # Optional: Sentry self-hosted or use Sentry Relay
   # Uncomment if you want to test Sentry integration
   # sentry:

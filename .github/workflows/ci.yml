@@ -168,6 +168,14 @@ jobs:
           OTEL_EXPORTER_OTLP_ENDPOINT: http://localhost:4317
           OTEL_EXPORTER_OTLP_HTTP_ENDPOINT: http://localhost:4318
 
+      # Last of the pytest steps: it downgrades redis-py to a 5.0 release (the extra says
+      # `redis>=5.0`), and --no-sync keeps uv run from restoring the locked version.
+      # Standalone tests only; the cluster file is not run here.
+      - name: Run Redis live tests on redis-py 5.0 (5.0.8)
+        run: |
+          uv pip install "redis==5.0.8"
+          uv run --no-sync pytest tests/integration/test_redis_live.py -v -m integration --no-cov
+
       - name: Show Docker Compose diagnostics
         if: failure()
         run: |
