@@ -11,6 +11,7 @@ from typing import Any
 import pytest
 import sentry_sdk
 from django.test import RequestFactory
+from sentry_sdk.scrubber import DEFAULT_DENYLIST
 
 from observe_kit.audit.models import AuditLog
 from observe_kit.audit.utils import audit
@@ -43,6 +44,16 @@ CREDENTIAL_NAMES = [
     "csrfmiddlewaretoken",
     "client_secret",
     "id_token",
+    "user_password",
+    "db_password",
+    "email_host_password",
+    "secret_key",
+    "private_key",
+    "auth_token",
+    "aws_secret_access_key",
+    "aws_session_token",
+    "passphrase",
+    "jwt",
 ]
 HEADER_NAMES = [
     "proxy-authorization",
@@ -60,6 +71,8 @@ HEADER_NAMES = [
     "stripe-signature",
     "x-slack-signature",
     "api-key",
+    "x-gitlab-token",
+    "x-telegram-bot-api-secret-token",
 ]
 
 
@@ -231,7 +244,7 @@ def test_dropped_and_redacted_names_do_not_overlap() -> None:
 
 
 @pytest.mark.parametrize(
-    "name", ["code", "key", "session", "sig", "csrftoken", "sessionid", "user_password"]
+    "name", ["code", "key", "session", "sig", "csrftoken", "sessionid", "my_password"]
 )
 def test_ordinary_names_are_kept(name: str) -> None:
     out = _scrub({"extra": {"form": {name: "keep", "nested": {name: "keep"}}}})
@@ -349,6 +362,10 @@ def test_operator_rules_win_for_added_credential_names(
     with observe_kit_settings(config_):
         stored, fields, extra, data, target = _credential_outputs(name, level, config_)
 
+    # The SDK's own scrubber filters its default names in request data before the
+    # operator rules run, so for those names that field is not compared.
+    if name in DEFAULT_DENYLIST:
+        data = expected[level.name]
     assert [stored, fields, extra, data] == [expected[level.name]] * 4
     assert target == f"/ok?{name}=REDACTED&page=2"
 
@@ -377,3 +394,63 @@ def test_added_header_names_are_removed_despite_operator_rules(
     assert sent["extra"] == {"other": "ok"}
     assert sent["data"] == {}
     assert target == f"/ok?{name}=REDACTED&page=2"
+
+
+@pytest.mark.parametrize(
+    "name",
+    [
+        "private_key_id",
+        "secret_key_base",
+        "jwt_expiry",
+        "token_count",
+        "x_password",
+        "secret-key",
+        "secretKey",
+        "auth_token_count",
+    ],
+)
+def test_lookalike_names_are_kept(name: str) -> None:
+    out = _scrub(
+        {"request": {"url": f"https://h.test/p?{name}=keep"}, "extra": {"form": {name: "keep"}}}
+    )
+
+    assert out["request"]["url"] == f"https://h.test/p?{name}=keep"
+    assert out["extra"]["form"] == {name: "keep"}
+    assert _stored(audit(action="x", extra={name: "keep"})) == {name: "keep"}
+    assert name not in QUERY_SECRET_KEYS | DROP_HEADERS
+
+
+@pytest.mark.parametrize("name", CREDENTIAL_NAMES)
+def test_added_names_empty_values_and_upper_case(name: str) -> None:
+    stored = _stored(audit(action="x", extra={name: "", name.upper(): SECRET}))
+    assert stored == {name: "", name.upper(): "[Filtered]"}
+    assert _stored(audit(action="x", extra={name: None})) == {name: None}
+
+
+@pytest.mark.parametrize("value", [{"a": 1}, ["x"], True])
+@pytest.mark.parametrize("name", CREDENTIAL_NAMES)
+def test_added_names_redact_non_string_values_whole(name: str, value: Any) -> None:
+    assert _stored(audit(action="x", extra={name: value})) == {name: "[Filtered]"}
+
+
+@pytest.mark.parametrize("level", LEVELS)
+@pytest.mark.parametrize("name", CREDENTIAL_NAMES)
+def test_added_names_in_attached_text_and_lists(name: str, level: PiiLevel) -> None:
+    def attach(scope: Any) -> None:
+        scope.set_extra("note", f"{name}='{SECRET}'")
+        scope.set_extra("items", [name, SECRET, "tail"])
+
+    (sent,) = _capture(attach, level)
+
+    assert sent["extra"]["note"] == "[Filtered]"
+    assert sent["extra"]["items"] == [name, "[Filtered]", "tail"]
+
+
+@pytest.mark.parametrize("name", CREDENTIAL_NAMES)
+def test_rescrub_is_stable(name: str) -> None:
+    once = scrub_span_text(f"{name}={SECRET}")
+    assert once == f"{name}=REDACTED"
+    assert scrub_span_text(once) == once
+
+    event = {"extra": {"form": {name: "[Filtered]"}}}
+    assert _scrub(event) == event
