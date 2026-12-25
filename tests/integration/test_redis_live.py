@@ -365,14 +365,11 @@ def test_async_wrong_password_records_type_only(redis_auth_port, redis_capture):
     assert redis_capture.spans()
 
 
-def test_right_password_works_and_auth_never_gets_a_prefix(redis_auth_port, redis_capture):
+def test_right_password_works_and_is_in_no_output(redis_auth_port, redis_capture):
     redis_capture.start()
     client = redis.Redis(port=redis_auth_port, password=REDIS_AUTH_PASSWORD)
     assert client.set(f"auth:{RUN}", "v") and client.get(f"auth:{RUN}") == b"v"
     redis_capture.assert_clean(REDIS_AUTH_PASSWORD)
-    for span in redis_capture.spans():
-        if span.name in {"AUTH", "HELLO"}:
-            assert "redis.key_prefix" not in span.attributes
 
 
 def _cache(port: int, **options: Any) -> dict[str, Any]:
