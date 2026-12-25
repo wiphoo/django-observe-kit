@@ -195,3 +195,17 @@ def test_ordinary_names_are_kept(name: str) -> None:
     assert out["extra"]["form"] == {name: "keep", "nested": {name: "keep"}}
     assert json.dumps(out).count("keep") == 2
     assert name not in DROP_HEADERS | BODY_SECRET_KEYS
+
+
+@pytest.mark.parametrize(
+    ("setting", "expected"),
+    [
+        ({"EXTRA_MASK_FIELDS": ["password1"]}, {"password1": "s3***"}),
+        ({"EXTRA_DROP_HEADERS": ["password1"]}, {}),
+    ],
+)
+def test_operator_rules_win_for_added_names(
+    observe_kit_settings: Any, setting: dict[str, Any], expected: dict[str, Any]
+) -> None:
+    with observe_kit_settings(setting):
+        assert _stored(audit(action="x", extra={"password1": SECRET})) == expected

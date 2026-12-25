@@ -4,6 +4,14 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+### Upgrade notes
+
+- **More credential names are redacted or removed.** `password1`, `password2`, `old_password`, `new_password1`, `new_password2`, `csrfmiddlewaretoken`, `client_secret` and `id_token` are now on the credential list: their values become `[Filtered]` in Sentry request bodies and attached data, in `audit()` payloads and in log fields, and `REDACTED` in URL queries (Sentry URLs and query strings, and the OpenTelemetry `http.target` attribute) and in `name=value` text. `proxy-authorization`, `x-authorization`, `x-auth-token`, `x-token`, `x-api-token`, `x-vault-token`, `x-secret`, `x-csrftoken`, `x-csrf-token`, `x-xsrf-token`, `x-hub-signature`, `x-hub-signature-256`, `stripe-signature`, `x-slack-signature` and `api-key` are now in `DROP_HEADERS`: like `authorization`, the key and its value are removed from Sentry request headers, `HTTP_*` environment keys, request and attached data and URL queries, and from log and audit payloads; in the OpenTelemetry `http.target` query the key is kept and the value becomes `REDACTED`. Anything that reads these values from Sentry, audit rows, logs or span attributes stops seeing them. Audit rows permanently lose these values: from this version on, `audit()` stores `[Filtered]` for the credential-list values and does not store the `DROP_HEADERS` keys, so the original values cannot be recovered from the audit log. Rows written by earlier versions are not changed.
+
+### Changed
+
+- Credential lists: eight more names are redacted and fifteen more header names are removed in every sink (see Upgrade notes).
+
 ### Fixed
 
 - OpenTelemetry log export: with the `logs` PII level `NONE`, a log call whose message cannot be formatted (a bad format string, the wrong number of arguments, or an argument whose `__str__` or `__repr__` fails or that is nested too deeply) no longer raises into the application. The message is exported as `<unprintable>`. Before, these errors reached the caller at `NONE`.
