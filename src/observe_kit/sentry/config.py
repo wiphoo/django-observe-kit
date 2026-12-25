@@ -830,173 +830,24 @@ def _is_secret_key(keys: Any, secrets: FrozenSet[str]) -> bool:
     return any(_secret_name(k) in secrets for k in keys)
 
 
+_ATTACHED_SECRET_NAMES: FrozenSet[str] = BODY_SECRET_KEYS | frozenset(DROP_HEADERS)
+
+_NAME_ALTERNATIVES = "|".join(map(re.escape, sorted(_ATTACHED_SECRET_NAMES, key=len, reverse=True)))
+_TEXT_NAME_RE = re.compile(_NAME_ALTERNATIVES)
 _TEXT_SECRET_RE = re.compile(
-    r"(?<![\w'\"])(?:b|bytearray\(b)?(['\"])(?:%s)\1\)?\s*[:,]\s*"
-    % "|".join(map(re.escape, sorted(BODY_SECRET_KEYS))),
-    re.IGNORECASE,
+    r"""(?<=[\\'"])(?:%s)[\\'"]+\)?\s*[:,]|(?<![\w-])(?:%s)\s*=\s*[\\'"]"""
+    % (_NAME_ALTERNATIVES, _NAME_ALTERNATIVES)
 )
-_CLOSERS = {"[": "]", "{": "}", "(": ")"}
-
-
-_TOKEN_RE = re.compile(r"['\"\[\](){}<>]")
-_LITERAL_END = {
-    q: re.compile(r"[^%s\\]*(?:\\.[^%s\\]*)*%s" % (q, q, q), re.DOTALL) for q in ("'", '"')
-}
-_BOUNDARY = "[({,:"
-
-
-def _prev_index(text: str, i: int) -> int:
-    """Index of the last non-space character before ``i`` (-1 if none)."""
-    i -= 1
-    while i >= 0 and text[i].isspace():
-        i -= 1
-    return i
-
-
-def _opens_literal(text: str, i: int) -> bool:
-    """Whether the quote at ``i`` sits where a literal can start (after a delimiter)."""
-    p = _prev_index(text, i)
-    if p >= 1 and text[p] == "b" and not (text[p - 1].isalnum() or text[p - 1] == "_"):
-        p = _prev_index(text, p)
-    return p < 0 or text[p] in _BOUNDARY
-
-
-def _first_in_sequence(text: str, i: int) -> bool:
-    before = _prev_index(text, i)
-    return before >= 0 and text[before] in "(["
-
-
-def _text_structure(text: str, pair_angles: bool = True) -> Tuple[Set[int], Dict[int, int]]:
-    """One pass over ``text``: literal-opening quotes and the matching bracket of each opener.
-
-    Angle brackets are paired too (unless ``pair_angles`` is false). Brackets that sit
-    between a pair are not matched against anything outside it.
-    """
-    openers: Set[int] = set()
-    matching: Dict[int, int] = {}
-    unclosed: Set[str] = set()
-    stack: List[int] = []
-    angles: List[int] = []
-    closed_log: List[Tuple[int, int]] = []
-    i = 0
-    while True:
-        m = _TOKEN_RE.search(text, i)
-        if m is None:
-            if angles:
-                return _text_structure(text, False)
-            return openers, matching
-        i, c = m.start(), m.group()
-        if c in "'\"":
-            if c not in unclosed and _opens_literal(text, i):
-                closed = _LITERAL_END[c].match(text, i + 1)
-                if closed is None:
-                    unclosed.add(c)
-                elif not angles or ">" not in closed.group():
-                    openers.add(i)
-                    i = closed.end()
-                    continue
-        elif c == "<":
-            if pair_angles and _opens_literal(text, i):
-                angles.append(i)
-        elif c == ">":
-            if angles:
-                a = angles.pop()
-                while stack and stack[-1] > a:
-                    stack.pop()
-                while closed_log and closed_log[-1][1] > a:
-                    o, _ = closed_log.pop()
-                    if o < a:
-                        del matching[o]
-                        stack.append(o)
-                matching[a] = i
-        elif c in _CLOSERS:
-            stack.append(i)
-        elif stack and _CLOSERS[text[stack[-1]]] == c:
-            o = stack.pop()
-            matching[o] = i
-            closed_log.append((o, i))
-        i += 1
-
-
-def _enclosing_end(text: str, i: int, openers: Set[int], matching: Dict[int, int]) -> int:
-    """Index of the first unmatched closing bracket after ``i`` (or the end of ``text``)."""
-    n = len(text)
-    i += 1
-    while i < n:
-        c = text[i]
-        if c in "'\"" and i in openers:
-            closed = _LITERAL_END[c].match(text, i + 1)
-            i = closed.end() if closed else n
-        elif c in _CLOSERS and i in matching:
-            i = matching[i] + 1
-        elif c in ")]}":
-            return i
-        else:
-            i += 1
-    return n
-
-
-def _has_angle_pair(text: str, start: int, end: int, matching: Dict[int, int]) -> bool:
-    """Whether ``start:end`` holds a ``<`` that the structure scan paired."""
-    j = text.find("<", start, end)
-    while j != -1:
-        if j in matching:
-            return True
-        j = text.find("<", j + 1, end)
-    return False
-
-
-def _text_value_end(text: str, start: int, openers: Set[int], matching: Dict[int, int]) -> int:
-    """Index just past the value that starts at ``start``."""
-    n = len(text)
-    i = start
-    while i < n:
-        c = text[i]
-        if c in "'\"" and i in openers:
-            closed = _LITERAL_END[c].match(text, i + 1)
-            return closed.end() if closed else n
-        if c in _CLOSERS:
-            end = matching[i] + 1 if i in matching else n
-            if _has_angle_pair(text, i, end, matching):
-                end = max(end, _enclosing_end(text, end - 1, openers, matching))
-            return end
-        if c == "<":
-            return max(_enclosing_end(text, i, openers, matching), matching.get(i, -1) + 1)
-        if c in ",)]}":
-            return i
-        i += 1
-    return n
 
 
 def _redact_text_secrets(text: str) -> str:
-    """Redact the value that follows each credential name in a string.
-
-    Strings that do not pass the cheap prefix check below are returned unchanged.
-    """
-    if not text.lstrip().startswith(("[", "{", "(")):
-        return text
-    out: List[str] = []
-    pos = 0
-    structure: Optional[Tuple[Set[int], Dict[int, int]]] = None
-    for match in _TEXT_SECRET_RE.finditer(text):
-        if match.start() < pos:
-            continue
-        if structure is None:
-            structure = _text_structure(text)
-        if match.start(1) not in structure[0]:
-            continue
-        if match.group().rstrip().endswith(",") and not _first_in_sequence(text, match.start()):
-            continue
-        end = _text_value_end(text, match.end(), *structure)
-        if text[match.end() : end] in ("", "''", '""', "None"):
-            continue
-        quote = match.group(1)
-        out += [text[pos : match.end()], quote + _REDACTED + quote]
-        pos = end
-    return "".join(out) + text[pos:] if out else text
-
-
-_ATTACHED_SECRET_NAMES: FrozenSet[str] = BODY_SECRET_KEYS | frozenset(DROP_HEADERS)
+    """Replace a text that names a credential like a key or a keyword argument."""
+    if "'" not in text and '"' not in text and "\\" not in text:
+        return text  # every match needs a quote character
+    folded = text.casefold()
+    if _TEXT_NAME_RE.search(folded) and _TEXT_SECRET_RE.search(folded):
+        return _REDACTED
+    return text
 
 
 def _names_a_credential(item: Any) -> bool:

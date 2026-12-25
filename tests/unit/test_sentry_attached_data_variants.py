@@ -1,4 +1,4 @@
-"""The item after a credential name in an attached list is redacted."""
+"""Credential names in attached lists and attached text are redacted."""
 
 import json
 from typing import Any, Callable, Dict, List
@@ -170,3 +170,283 @@ def test_long_items_are_not_examined_as_names() -> None:
     assert _names_a_credential(_NoLower("x" * 65)) is False
     with pytest.raises(RuntimeError):
         _names_a_credential(_NoLower("x" * 64))
+
+
+# --- attached text ---------------------------------------------------------------------------
+
+TEXT_SECRET = "SECRETVALUE"
+
+
+def _variant_ids(count: int) -> List[str]:
+    letters = "abcdefghijklmnopqrstuvwxyz"
+    return [
+        "variant-" + (letters[i] if i < 26 else letters[i // 26 - 1] + letters[i % 26])
+        for i in range(count)
+    ]
+
+
+def _escaped(text: str, levels: int) -> str:
+    for _ in range(levels):
+        text = json.dumps(text)[1:-1]
+    return text
+
+
+def _shown_n(text: str, levels: int) -> str:
+    for _ in range(levels):
+        text = repr(text)
+    return text
+
+
+_S = TEXT_SECRET
+_DICT = "{'password': '%s', 'k': 'v'}" % _S
+_TEXT_PAYLOADS: List[str] = [
+    "{'password': '%s'}" % _S,
+    '{"password": "%s"}' % _S,
+    _DICT,
+    "[['password', '%s'], ['k', 'v']]" % _S,
+    "[(b'password', b'%s')]" % _S,
+    "{'a': {'Token': ['%s']}, 'k': 1}" % _S,
+    "[['api_key', '%s" % _S,
+    "{'password': 'a\\'%s'}" % _S,
+    "  [['password', '%s']]" % _S,
+    "[[bytearray(b'password'), '%s']]" % _S,
+    repr(_DICT),
+    repr(repr(_DICT)),
+    "  \n" + _DICT,
+    "payload: " + _DICT,
+    "OrderedDict([('password', '%s'), ('k', 'v')])" % _S,
+    "frozenset({('password', '%s')})" % _S,
+    "defaultdict(<class 'str'>, {'password': '%s'})" % _S,
+    "<QueryDict: {'password': ['%s']}>" % _S,
+    "<Foo {'password': '%s'}>" % _S,
+    "<Foo [['password', '%s']]>" % _S,
+    "Cred(user='bob', password='%s')" % _S,
+    'Cred(user="bob", password="%s")' % _S,
+    "Cred(user='bob', token = '%s')" % _S,
+    "{'PASSWORD': '%s'}" % _S,
+    '{"Authorization": "Bearer %s"}' % _S,
+    "{'x-api-key': '%s', 'k': 'v'}" % _S,
+    "{'Stripe-Signature': '%s'}" % _S,
+    "{'TO\u212aEN': '%s'}" % _S,
+    "{'password' : '%s'}" % _S,
+    "{'password':\n'%s'}" % _S,
+    "('password', '%s')" % _S,
+    "name='bob' client_secret='%s'" % _S,
+    "x [{'a': 1}, {'id_token': '%s'}] y" % _S,
+    '{"a": "{\\"password\\": \\"%s\\"}"}' % _S,
+]
+_TEXT_PAYLOADS += [_escaped('{"password": "%s"}' % _S, n) for n in range(1, 9)]
+_TEXT_PAYLOADS += [_escaped("{'password': '%s'}" % _S, n) for n in range(1, 4)]
+_TEXT_PAYLOADS += [_shown_n("{'password': '%s'}" % _S, n) for n in range(2, 8)]
+_TEXT_IDS = _variant_ids(len(_TEXT_PAYLOADS))
+
+
+def _frame_event(text: str) -> Dict[str, Any]:
+    return {
+        "extra": {"form": text},
+        "exception": {"values": [{"stacktrace": {"frames": [{"vars": {"f": text}}]}}]},
+    }
+
+
+@pytest.mark.parametrize("level", [PiiLevel.BASIC, PiiLevel.SENSITIVE])
+@pytest.mark.parametrize("text", _TEXT_PAYLOADS, ids=_TEXT_IDS)
+def test_text_redaction_variants(text: str, level: PiiLevel) -> None:
+    out = scrub_event(_frame_event(text), level=level)
+    assert TEXT_SECRET not in json.dumps(out, default=str)
+    assert scrub_event(out, level=level) == out
+
+
+_UNCHANGED_TEXTS = [
+    '{"token_type": "bearer", "expires_in": 3600}',
+    "{'session': 'abc', 'code': 404}",
+    "id,name,password,email",
+    "Please reset your password, then log in",
+    "https://h/p?token=REDACTED&a=1",
+    "https://h/p?token=REDACTED&password=REDACTED",
+    "retry(token=abc)",
+    "['username', 'password']",
+    "plain text mentioning the password policy",
+    "{'user_password': 'x'}",
+    "password",
+    "'password'",
+    "b'password'",
+    "password: 'x'",
+    "user_password='x'",
+    "csrf_token='x'",
+    "password=hunter2",
+]
+
+
+@pytest.mark.parametrize("text", _UNCHANGED_TEXTS, ids=_variant_ids(len(_UNCHANGED_TEXTS)))
+def test_text_without_a_name_is_unchanged(text: str) -> None:
+    assert scrub_event({"extra": {"form": text}})["extra"]["form"] == text
+
+
+_WHOLE_TEXTS = [
+    '{"token": null, "user": "bob"}',
+    '{"signature": false, "ok": true}',
+    "{'secret': False, 'name': 'bob'}",
+    "['password', 'username']",
+    "The 'password', 'email' fields are required",
+    "retry(token='abc', times=3)",
+    "{'password': ''}",
+    "{'password': None}",
+    "{'password': '[Filtered]'}",
+    '{"field": "password", "status": "ok"}',
+    "['a', 'password', 'b']",
+    "password=\\'x\\'",
+    "Cred(user='bob', password='hunter2')",
+    '{"message": "Set \'password\': true", "status": "ok"}',
+    "{'password': ['<'], 'status': 'ok'}",
+    "[['token', ['<x']], ['status', 'ok']]",
+]
+
+
+@pytest.mark.parametrize("text", _WHOLE_TEXTS, ids=_variant_ids(len(_WHOLE_TEXTS)))
+def test_text_redaction_replaces_the_whole_text(text: str) -> None:
+    out = scrub_event({"extra": {"form": text}})
+    assert out["extra"]["form"] == "[Filtered]"
+    assert scrub_event(out) == out
+
+
+def test_a_list_item_that_is_only_a_name_is_kept() -> None:
+    out = scrub_event({"extra": {"other": ["x", "b'token'"], "one": "'token'"}})
+    assert out["extra"] == {"other": ["x", "b'token'"], "one": "'token'"}
+
+
+def test_a_dict_next_to_text_that_names_a_credential_keeps_its_siblings() -> None:
+    event = {"extra": {"d": {"a": "keep", "b": "{'password': 'x'}", "c": ["keep", "keep2"]}}}
+    out = scrub_event(event)
+    assert out["extra"]["d"] == {"a": "keep", "b": "[Filtered]", "c": ["keep", "keep2"]}
+
+
+class _Shown:
+    def __init__(self, text: str) -> None:
+        self.text = text
+
+    def __repr__(self) -> str:
+        return self.text
+
+
+class _Holder:
+    def __init__(self) -> None:
+        self.user = "bob"
+        self.password = TEXT_SECRET
+
+
+def _wrap(value: Any, depth: int) -> Any:
+    for _ in range(depth):
+        value = {"w": value, "sib": "keep-me"}
+    return value
+
+
+def _leaves() -> Dict[str, Callable[[], Any]]:
+    from collections import OrderedDict, defaultdict
+
+    from django.http import QueryDict
+
+    def querydict() -> Any:
+        q = QueryDict(mutable=True)
+        q.update({"password": TEXT_SECRET})
+        return q
+
+    return {
+        "variant-a": lambda: OrderedDict([("password", TEXT_SECRET), ("k", "v")]),
+        "variant-b": lambda: defaultdict(str, {"password": TEXT_SECRET}),
+        "variant-c": querydict,
+        "variant-d": lambda: {("password", TEXT_SECRET), ("k", "v")},
+        "variant-e": lambda: _Shown("<Foo {'password': '%s'}>" % TEXT_SECRET),
+        "variant-f": lambda: _Holder(),
+        "variant-g": lambda: "{'password': '%s'}" % TEXT_SECRET,
+        "variant-h": lambda: '{"password": "%s"}' % TEXT_SECRET,
+        "variant-i": lambda: _Shown("Cred(user='bob', password='%s')" % TEXT_SECRET),
+    }
+
+
+def _capture_in_frame(value: Any) -> List[Dict[str, Any]]:
+    import io
+    from unittest.mock import patch
+
+    from sentry_sdk.transport import Transport
+
+    from observe_kit.sentry.config import init_sentry
+
+    class _T(Transport):
+        def __init__(self) -> None:
+            super().__init__()
+            self.events: List[Dict[str, Any]] = []
+
+        def capture_envelope(self, envelope: Any) -> None:
+            buffer = io.BytesIO()
+            envelope.serialize_into(buffer)
+            event = envelope.get_event()
+            if event is not None:
+                self.events.append(json.loads(json.dumps(event)))
+
+    with patch("observe_kit.sentry.config.sentry_sdk.init") as mock_init:
+        init_sentry(
+            dsn="https://k@sentry.invalid/1", environment="test", include_local_variables=True
+        )
+    options = dict(mock_init.call_args[1])
+    del options["integrations"]
+    transport = _T()
+    client = sentry_sdk.Client(**options, transport=transport, default_integrations=False)
+    with sentry_sdk.isolation_scope(), sentry_sdk.new_scope() as scope:
+        scope.set_client(client)
+        try:
+            local = value  # noqa: F841
+            raise ValueError("x")
+        except ValueError:
+            sentry_sdk.capture_exception()
+    return transport.events
+
+
+@pytest.mark.parametrize("depth", [0, 2, 4, 5, 8])
+@pytest.mark.parametrize("leaf", _leaves())
+@pytest.mark.parametrize("place", ["slot", "free", "context", "breadcrumb", "body", "frame"])
+def test_attached_text_through_the_sdk_variants(place: str, leaf: str, depth: int) -> None:
+    value = _wrap(_leaves()[leaf](), depth)
+    if place == "frame":
+        events = _capture_in_frame(value)
+    elif place == "body":
+
+        def attach(scope: Any) -> None:
+            def processor(event: Any, hint: Any) -> Any:
+                event.setdefault("request", {})["data"] = value
+                return event
+
+            scope.add_event_processor(processor)
+
+        events = _capture(attach)
+    else:
+        events = _capture(_attach(place, value))
+    (sent,) = events
+    assert TEXT_SECRET not in json.dumps(sent)
+
+
+@pytest.mark.parametrize(
+    "unit",
+    [
+        "'" * 4,
+        "\\" * 4,
+        "'password'" + " " * 64,
+        "bytearray(b'",
+        "password ",
+        "\\'password\\'",
+        "[{'a': <Foo ",
+    ],
+    ids=_variant_ids(7),
+)
+def test_text_scan_is_linear_for_hostile_text(unit: str) -> None:
+    import time
+
+    def best(size: int) -> float:
+        text = unit * (size // len(unit))
+        spans = []
+        for _ in range(2):
+            started = time.perf_counter()
+            scrub_event({"extra": {"form": text}})
+            spans.append(time.perf_counter() - started)
+        return min(spans)
+
+    assert best(400_000) < best(100_000) * 8
