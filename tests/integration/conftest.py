@@ -485,9 +485,7 @@ class RedisCapture:
     def __init__(self, caplog: pytest.LogCaptureFixture) -> None:
         from opentelemetry.sdk.trace import TracerProvider
         from opentelemetry.sdk.trace.export import SimpleSpanProcessor
-        from opentelemetry.sdk.trace.export.in_memory_span_exporter import (
-            InMemorySpanExporter,
-        )
+        from opentelemetry.sdk.trace.export.in_memory_span_exporter import InMemorySpanExporter
 
         self.caplog = caplog
         self.exporter = InMemorySpanExporter()
