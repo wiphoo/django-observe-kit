@@ -835,7 +835,7 @@ _ATTACHED_SECRET_NAMES: FrozenSet[str] = BODY_SECRET_KEYS | frozenset(DROP_HEADE
 _NAME_ALTERNATIVES = "|".join(map(re.escape, sorted(_ATTACHED_SECRET_NAMES, key=len, reverse=True)))
 _TEXT_NAME_RE = re.compile(_NAME_ALTERNATIVES)
 _TEXT_SECRET_RE = re.compile(
-    r"""(?<=[\\'"])(?:%s)[\\'"]+\)?\s*[:,]|(?<![\w-])(?:%s)\s*=\s*[\\'"]"""
+    r"""(?<=[\\'"])(?:%s)[\\'"]+\)?\s*[:,]|(?<![\w-])-{0,2}(?:%s)\s*=\s*(?:b|bytearray\(b)?[\\'"]"""
     % (_NAME_ALTERNATIVES, _NAME_ALTERNATIVES)
 )
 
