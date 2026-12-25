@@ -268,14 +268,14 @@ def _generated_texts() -> list[tuple[str, str, bool]]:
 
 def test_no_canary_survives_a_generated_form() -> None:
     texts = _generated_texts()
-    leaks = [
+    unredacted = [
         text
         for text, canary, owned in texts
         if canary in redact_bare_credentials(text) and not owned
     ]
 
     assert len(texts) > 5000
-    assert not leaks, f"{len(leaks)} leaks, such as {leaks[:5]}"
+    assert not unredacted, f"{len(unredacted)} unredacted, such as {unredacted[:5]}"
 
 
 def test_url_owned_generated_pairs_are_left_to_the_url_passes() -> None:
