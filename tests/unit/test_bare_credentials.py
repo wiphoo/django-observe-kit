@@ -31,20 +31,21 @@ REDACTED_CASES = [
     ("password=s3,cr3t!x", "password=REDACTED"),
     ("line\ntoken=s3cr3t.\nnext", "line\ntoken=REDACTED.\nnext"),
     ("error:signature=s3cr3t", "error:signature=REDACTED"),
+    ("token = value", "token = REDACTED"),
+    ("token: abc", "token: REDACTED"),
+    ("the token= was empty", "the token= REDACTED empty"),
+    ("x-token=abc", "x-token=REDACTED"),
     ("see /cb?x=1 then token=s3cr3t", "see /cb?x=1 then token=REDACTED"),
 ]
 
 UNCHANGED_CASES = [
     # not listed, or only the end of a longer name
-    "csrf_token=abc x-token=abc cfg.password=abc",
+    "csrf_token=abc cfg.password=abc",
     "tokens=5 max_token=10 token_type=bearer passwordless=true",
     # listed for URL queries only: ordinary data in prose
     "code=404 key=user:1 session=expired sig=abc",
     # not an assignment
     "token == expected",
-    "token = value",
-    "token: abc",
-    "the token= was empty",
     "password=, token=.",
     # nothing secret to hide
     "password=None token=null",
@@ -261,6 +262,16 @@ def test_none_level_leaves_it() -> None:
         ';token="a',
         "?a&token=a;password='",
         ';password=a"',
+        "password: x ",
+        "password: ",
+        "password" + " " * 64 + "x ",
+        '"password": "',
+        "--password ",
+        "authorization: bearer ",
+        '{\\"password\\": \\"',
+        "cookie: ",
+        "password = ",
+        "password: '" + "\\a" * 40 + " ",
     ],
 )
 def test_large_input_stays_linear(unit: str) -> None:
