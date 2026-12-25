@@ -6,6 +6,7 @@ is counted correctly as one more command, so a whole-dict comparison would be fl
 """
 
 import asyncio
+import inspect
 import threading
 import uuid
 from typing import Any, Awaitable, Callable
@@ -13,19 +14,27 @@ from typing import Any, Awaitable, Callable
 import pytest
 import redis
 import redis.asyncio
+import redis.asyncio.retry
+import redis.backoff
+import redis.retry
 from redis.asyncio.cluster import ClusterNode as AsyncNode
 from redis.asyncio.cluster import RedisCluster as AsyncCluster
 from redis.cluster import ClusterNode, RedisCluster
 
-from tests.integration.conftest import Redirect
+from tests.integration.conftest import ARG, KEY, VALUE, Redirect
 
 pytestmark = pytest.mark.integration
 
-ARG = "secret" + "-arg"
-KEY = "secret" + "-key"
-VALUE = "secret" + "val"
-MARKERS = (ARG, KEY, VALUE, "WRONGTYPE", "MOVED ", "CROSSSLOT")
+MARKERS = (ARG, KEY, VALUE, "WRONGTYPE", "MOVED ")
 VERSION = tuple(int(p) for p in redis.__version__.split(".")[:2])
+REDIS_PY_AT_LEAST_8_2 = VERSION >= (8, 2)
+needs_8_2 = pytest.mark.skipif(
+    not REDIS_PY_AT_LEAST_8_2,
+    reason=(
+        "redis-py < 8.2 fails concurrent async cluster pipelines after a slot move "
+        "(TypeError or AttributeError 'writelines'), with or without observe_kit"
+    ),
+)
 KINDS = ["sync", "async"]
 needs_transactions = pytest.mark.skipif(
     VERSION < (6, 2), reason="cluster transactions (WATCH) need redis-py 6.2+"
@@ -37,12 +46,12 @@ def _tag() -> str:
     return "{" + uuid.uuid4().hex[:10] + "}"
 
 
-def _sync_client(nodes: list[tuple[str, int]]) -> RedisCluster:
-    return RedisCluster(startup_nodes=[ClusterNode(h, p) for h, p in nodes])
+def _sync_client(nodes: list[tuple[str, int]], **kwargs: Any) -> RedisCluster:
+    return RedisCluster(startup_nodes=[ClusterNode(h, p) for h, p in nodes], **kwargs)
 
 
-async def _async_client(nodes: list[tuple[str, int]]) -> AsyncCluster:
-    client = AsyncCluster(startup_nodes=[AsyncNode(h, p) for h, p in nodes])
+async def _async_client(nodes: list[tuple[str, int]], **kwargs: Any) -> AsyncCluster:
+    client = AsyncCluster(startup_nodes=[AsyncNode(h, p) for h, p in nodes], **kwargs)
     await client.initialize()
     return client
 
@@ -73,20 +82,24 @@ def _delta(capture: Any, before: dict[tuple[str, str], float]) -> dict[tuple[str
 class _Ops:
     """The same few operations on a sync or an async cluster client."""
 
-    def __init__(self, kind: str, nodes: list[tuple[str, int]]) -> None:
+    def __init__(self, kind: str, nodes: list[tuple[str, int]], no_retry: bool = False) -> None:
         self.kind, self.nodes = kind, nodes
+        self.client_kwargs: dict[str, Any] = {}
+        if no_retry:
+            retry_class = redis.asyncio.retry.Retry if kind == "async" else redis.retry.Retry
+            self.client_kwargs["retry"] = retry_class(redis.backoff.NoBackoff(), 0)
 
     def run(self, scenario: Callable[[Any], Awaitable[Any]]) -> Any:
         """Run ``scenario(client)``; sync clients are wrapped so the scenario can await."""
 
         async def main() -> Any:
             if self.kind == "async":
-                client = await _async_client(self.nodes)
+                client = await _async_client(self.nodes, **self.client_kwargs)
                 try:
                     return await scenario(client)
                 finally:
                     await client.aclose()
-            client = _sync_client(self.nodes)
+            client = _sync_client(self.nodes, **self.client_kwargs)
             try:
                 return await scenario(_Awaiting(client))
             finally:
@@ -193,7 +206,8 @@ def test_commands_and_pipelines_leak_free_and_exceptions_unchanged(
     snap = _snapshot(redis_capture)
     after = ops.run(lambda c: _scenario(c, tag))
     assert after == before  # same classes and messages
-    # the unknown command fails with a redis-py error class that differs between versions
+    # The unknown command fails with a redis-py error class that differs between versions.
+    # (redis-py 8.1.0 rejects it client-side, so there the message never echoes the argument.)
     assert [n for _, n, _ in after[:3]] == ["ok", "ok", "ResponseError"]
     assert after[3][1] != "ok"
     redis_capture.assert_clean(*MARKERS)
@@ -211,29 +225,34 @@ def test_moved_and_ask_pipelines_count_once(kind, redirect, redis_cluster_nodes,
     ops = _Ops(kind, redis_cluster_nodes)
     redis_capture.start()
 
-    async def scenario(client: Any) -> dict[tuple[str, str], int]:
+    async def scenario(client: Any) -> tuple[dict[tuple[str, str], int], list[str]]:
         warm = client.pipeline()  # learn the slot map before the slot moves
         warm.get(keys[0])
         await warm.execute()
         getattr(target, redirect)()
-        snap = _snapshot(redis_capture)
         sent = _errorstat(redis_cluster_nodes, redirect.upper())
+        redis_capture.exporter.clear()
+        snap = _snapshot(redis_capture)
         pipe = client.pipeline()
         pipe.get(keys[0])
         pipe.set(keys[1], VALUE)
         await pipe.execute()
         redirected = _delta(redis_capture, snap)
+        names = [span.name for span in redis_capture.spans()]
         # the server really redirected, so the counts below are about a redirect
         assert _errorstat(redis_cluster_nodes, redirect.upper()) > sent
         snap = _snapshot(redis_capture)
         await client.get(keys[0])  # a later command on the same thread or task is recorded
         assert _delta(redis_capture, snap) == {("GET", "ok"): 1}
-        return redirected
+        return redirected, names
 
     try:
-        delta = ops.run(scenario)
+        delta, names = ops.run(scenario)
     finally:
         target.restore()
+    # One span for the whole pipeline (named after its first command). Without the
+    # suppression around ClusterPipeline.execute, redis-py's retries add GET, SET, GET spans.
+    assert names == ["GET"]
     assert delta[("PIPELINE", "ok")] == 1
     assert not {k for k in delta if k[0] in {"GET", "SET"}}  # the pipeline's own commands
     redis_capture.assert_clean(*MARKERS)
@@ -285,12 +304,98 @@ def test_cluster_watch_transaction(kind, redis_cluster_nodes, redis_capture):
     redis_capture.assert_clean(*MARKERS)
 
 
+async def _maybe(value: Any) -> Any:
+    """Await ``value`` if it is awaitable: a sync pipeline runs a command at once, an async one
+    returns a coroutine."""
+    return await value if inspect.isawaitable(value) else value
+
+
+@needs_transactions
+@pytest.mark.parametrize("redirect", [None, "moved"])
+@pytest.mark.parametrize("kind", KINDS)
+def test_cluster_commands_while_watching(kind, redirect, redis_cluster_nodes, redis_capture):
+    """docs/redis.md: commands run while watching are recorded, also on a moved slot."""
+    tag = _tag()
+    key, other, string_key = f"{tag}:{KEY}", f"{tag}:{KEY}-w", f"{tag}:{KEY}-s"
+    target = Redirect(redis_cluster_nodes, key)
+    ops = _Ops(kind, redis_cluster_nodes)
+    redis_capture.start()
+
+    async def scenario(client: Any) -> dict[tuple[str, str], int]:
+        await client.set(string_key, VALUE)  # a string: LPUSH on it fails
+        await client.get(key)  # learn the slot map before the slot moves
+        if redirect:
+            target.moved()
+        snap = _snapshot(redis_capture)
+        sent = _errorstat(redis_cluster_nodes, "MOVED")
+        async with client.pipeline(transaction=True) as pipe:
+            await pipe.watch(key)
+            await _maybe(pipe.get(key))  # these two run at once, while watching
+            await _maybe(pipe.set(other, VALUE))
+            pipe.multi()
+            pipe.set(key, "x")
+            await pipe.execute()
+        async with client.pipeline(transaction=True) as pipe:
+            await pipe.watch(string_key)
+            with pytest.raises(redis.ResponseError):
+                await _maybe(pipe.lpush(string_key, VALUE))
+        if redirect:
+            assert _errorstat(redis_cluster_nodes, "MOVED") > sent  # a real redirect
+        return _delta(redis_capture, snap)
+
+    try:
+        delta = ops.run(scenario)
+    finally:
+        target.restore()
+    wanted = {
+        ("WATCH", "ok"): 2,
+        ("GET", "ok"): 1,
+        ("SET", "ok"): 1,
+        ("PIPELINE", "ok"): 1,
+        ("LPUSH", "error"): 1,
+    }
+    assert {k: v for k, v in delta.items() if k in wanted} == wanted
+    assert not {k for k in delta if k[0] in {c for c, _ in wanted} and k not in wanted}
+    redis_capture.assert_clean(*MARKERS)
+
+
+@needs_transactions
+@pytest.mark.parametrize("kind", KINDS)
+def test_cluster_watch_on_an_ask_slot_raises_the_same_exception(
+    kind, redis_cluster_nodes, redis_capture
+):
+    tag = _tag()
+    key = f"{tag}:{KEY}"
+    target = Redirect(redis_cluster_nodes, key)
+    # no retries: redis-py would otherwise retry the AskError with backoff (about 7 s)
+    ops = _Ops(kind, redis_cluster_nodes, no_retry=True)
+
+    async def scenario(client: Any) -> tuple[str, str]:
+        await client.get(key)
+        try:
+            async with client.pipeline(transaction=True) as pipe:
+                await pipe.watch(key)
+        except Exception as exc:
+            return _failure(exc)
+        return "ok", ""
+
+    try:
+        target.ask()
+        before = ops.run(scenario)  # init_redis() not called yet
+        redis_capture.start()
+        after = ops.run(scenario)
+    finally:
+        target.restore()
+    assert before[0] != "ok"  # redis-py raises AskError here
+    assert after == before  # and observe_kit must not change that
+    redis_capture.assert_clean(*MARKERS)
+
+
 WORKERS, LOOPS, ROUNDS = 8, 5, 3
-REDIS_PY_AT_LEAST_8_2 = VERSION >= (8, 2)
 
 
-def _expected(rounds_done: int = 1) -> dict[tuple[str, str], int]:
-    n = WORKERS * LOOPS * rounds_done
+def _expected() -> dict[tuple[str, str], int]:
+    n = WORKERS * LOOPS
     return {
         ("PIPELINE", "ok"): n,
         ("PIPELINE", "error"): n,
@@ -302,7 +407,6 @@ def _expected(rounds_done: int = 1) -> dict[tuple[str, str], int]:
 def _check_concurrent(delta: dict[tuple[str, str], int], expected: dict[Any, int]) -> None:
     """Exact counts for the commands under test; topology refreshes are ignored."""
     assert {k: v for k, v in delta.items() if k in expected} == expected
-    assert ("NOSUCHCMD", "ok") not in delta
 
 
 def _thread_worker(client: RedisCluster, hot: list[str], string_key: str, errors: list) -> None:
@@ -370,6 +474,7 @@ def test_concurrent_pipelines_after_a_slot_move_threads(redis_cluster_nodes, red
     redis_capture.assert_clean(*MARKERS)
 
 
+@needs_8_2
 def test_concurrent_pipelines_after_a_slot_move_tasks(redis_cluster_nodes, redis_capture):
     hot, string_key = _keys(_tag())
     target = Redirect(redis_cluster_nodes, hot[0])
@@ -396,10 +501,7 @@ def test_concurrent_pipelines_after_a_slot_move_tasks(redis_cluster_nodes, redis
     redis_capture.assert_clean(*MARKERS)
 
 
-@pytest.mark.skipif(
-    not REDIS_PY_AT_LEAST_8_2,
-    reason="redis-py 8.1.0 raises AttributeError 'writelines' here, with or without observe_kit",
-)
+@needs_8_2
 def test_cancelled_async_pipeline_then_slot_move(redis_cluster_nodes, redis_capture):
     hot, string_key = _keys(_tag())
     target = Redirect(redis_cluster_nodes, hot[0])

@@ -45,6 +45,7 @@ Example:
 import logging
 import os
 import time
+import uuid
 from typing import Any, Callable, Generator
 
 import pytest
@@ -361,18 +362,27 @@ def hyperdx_url() -> str:
 
 REDIS_AUTH_PASSWORD = "observe-kit-test-pw"  # the redis-auth service's --requirepass
 REDIS_LOGGER = "observe_kit.redis"
+# Secret markers, built at run time so they are not in source context. RUN makes every key
+# unique per process, so two runs against one server (xdist, shared stack) cannot clash.
+ARG = "secret" + "-arg"
+KEY = "secret" + "-key"
+VALUE = "secret" + "val"
+RUN = uuid.uuid4().hex[:10]
 
 
-def _wait_until(ready: Callable[[], bool], timeout: float) -> bool:
+def _wait_until(ready: Callable[[], bool], timeout: float) -> str | None:
+    """Poll until ``ready()``; return None on success, else the last problem seen."""
     deadline = time.monotonic() + timeout
+    problem = "not ready"
     while True:
         try:
             if ready():
-                return True
-        except Exception:
-            pass
+                return None
+            problem = "not ready"
+        except Exception as exc:
+            problem = f"{type(exc).__name__}: {exc}"
         if time.monotonic() >= deadline:
-            return False
+            return problem
         time.sleep(0.5)
 
 
@@ -380,9 +390,18 @@ def _redis_port(env: str, default: str, **kwargs: Any) -> int:
     import redis
 
     port = int(os.getenv(env, default))
-    if not _wait_until(lambda: redis.Redis(port=port, **kwargs).ping(), 30):
+
+    def ping() -> bool:
+        probe = redis.Redis(port=port, **kwargs)
+        try:
+            return bool(probe.ping())
+        finally:
+            probe.close()
+
+    problem = _wait_until(ping, 30)
+    if problem:
         raise RuntimeError(
-            f"Required Docker service Redis is not available on port {port}. "
+            f"Required Docker service Redis is not available on port {port} ({problem}). "
             f"Please run 'make integration-up' to start the integration test stack."
         )
     return port
@@ -412,15 +431,20 @@ def redis_cluster_nodes() -> list[tuple[str, int]]:
 
     def healthy() -> bool:
         for host, port in nodes:
-            info = redis.Redis(host=host, port=port).cluster("info")
+            probe = redis.Redis(host=host, port=port)
+            try:
+                info = probe.cluster("info")
+            finally:
+                probe.close()
             if info["cluster_state"] != "ok" or int(info["cluster_slots_ok"]) != 16384:
                 return False
         return True
 
-    if not _wait_until(healthy, 60):
+    problem = _wait_until(healthy, 60)
+    if problem:
         raise RuntimeError(
-            f"Required Docker service redis-cluster is not healthy on ports {first}-{first + 2}. "
-            f"Please run 'make integration-up' to start the integration test stack."
+            f"Required Docker service redis-cluster is not healthy on ports {first}-{first + 2} "
+            f"({problem}). Please run 'make integration-up' to start the integration test stack."
         )
     return nodes
 
@@ -428,8 +452,10 @@ def redis_cluster_nodes() -> list[tuple[str, int]]:
 class Redirect:
     """Make a Redis Cluster answer MOVED or ASK for the slot of ``key``.
 
-    ``key`` must not exist yet, so nothing is lost when its slot moves. Call
-    ``restore()`` in a ``finally`` block: it puts the slot back into a stable state.
+    ``moved()`` migrates the slot (and any keys in it) to the next node; ``ask()`` leaves it
+    half migrated. Call ``restore()`` in a ``finally`` block: it ends a half migration, moves
+    the slot back to the node that owned it when the ``Redirect`` was made, and deletes the
+    keys left in the slot, so repeated runs against one stack do not pile up state.
     """
 
     def __init__(self, nodes: list[tuple[str, int]], key: str) -> None:
@@ -439,6 +465,7 @@ class Redirect:
         self.ports = [port for _, port in nodes]
         self.admin = {p: redis.Redis(port=p, decode_responses=True) for p in self.ports}
         self.slot = key_slot(key.encode())
+        self.origin = self._owner()
 
     def _owner(self) -> int:
         for start, end, primary, *_ in self.admin[self.ports[0]].execute_command("CLUSTER SLOTS"):
@@ -452,10 +479,7 @@ class Redirect:
     def _target(self, src: int) -> int:
         return self.ports[(self.ports.index(src) + 1) % len(self.ports)]
 
-    def moved(self) -> None:
-        """Migrate the slot to the next node: clients with a stale map get MOVED."""
-        src = self._owner()
-        dst = self._target(src)
+    def _migrate(self, src: int, dst: int) -> None:
         ids = self._ids()
         slot = self.slot
         self.admin[dst].execute_command("CLUSTER SETSLOT", slot, "IMPORTING", ids[src])
@@ -466,17 +490,30 @@ class Redirect:
         for p in (dst, src, *(set(self.ports) - {src, dst})):
             self.admin[p].execute_command("CLUSTER SETSLOT", slot, "NODE", ids[dst])
 
+    def moved(self) -> None:
+        """Migrate the slot to the next node: clients with a stale map get MOVED."""
+        src = self._owner()
+        self._migrate(src, self._target(src))
+
     def ask(self) -> None:
         """Leave the slot half migrated: the owner answers ASK for keys it does not hold."""
         src = self._owner()
-        dst = self._target(src)
         ids = self._ids()
+        dst = self._target(src)
         self.admin[dst].execute_command("CLUSTER SETSLOT", self.slot, "IMPORTING", ids[src])
         self.admin[src].execute_command("CLUSTER SETSLOT", self.slot, "MIGRATING", ids[dst])
 
     def restore(self) -> None:
         for p in self.ports:
             self.admin[p].execute_command("CLUSTER SETSLOT", self.slot, "STABLE")
+        owner = self._owner()
+        if owner != self.origin:
+            self._migrate(owner, self.origin)
+        keys = self.admin[self.origin].execute_command("CLUSTER GETKEYSINSLOT", self.slot, 1000)
+        if keys:
+            self.admin[self.origin].delete(*keys)
+        for client in self.admin.values():
+            client.close()
 
 
 class RedisCapture:
@@ -525,11 +562,25 @@ class RedisCapture:
         parts.append(generate_latest().decode())
         return "\n".join(parts)
 
-    def assert_clean(self, *markers: str) -> None:
+    def assert_clean(self, *markers: str, logs: bool = True) -> None:
+        """Assert no marker is in the spans, logs or metrics, and that they are not empty.
+
+        An empty capture would pass any leak check, so spans and metrics must be present,
+        and so must log records unless the test says it expects none (``logs=False``).
+        """
+        assert self.spans(), "no spans were captured, so nothing was checked"
+        assert self.total_all(), "no redis_commands_total samples, so nothing was checked"
+        if logs:
+            assert self.records(), "no redis log records were captured, so nothing was checked"
         text = self.text()
         leaked = [m for m in markers if m in text]
         # name the marker only: the captured text may hold other secrets
         assert not leaked, f"leaked into spans, logs or metrics: {leaked}"
+
+    def total_all(self) -> bool:
+        from prometheus_client import generate_latest
+
+        return "redis_commands_total{" in generate_latest().decode()
 
 
 @pytest.fixture

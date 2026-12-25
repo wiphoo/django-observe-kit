@@ -139,6 +139,7 @@ services:
   redis-cluster:
     image: redis:7-alpine
     container_name: observe_kit-redis-cluster
+    init: true  # PID 1 that handles SIGTERM, so `down` does not wait out the 10 s grace period
     ports:
       - "127.0.0.1:${OBSERVE_KIT_INTEGRATION_REDIS_CLUSTER_PORT:-27001}-${OBSERVE_KIT_INTEGRATION_REDIS_CLUSTER_PORT_END:-27003}:${OBSERVE_KIT_INTEGRATION_REDIS_CLUSTER_PORT:-27001}-${OBSERVE_KIT_INTEGRATION_REDIS_CLUSTER_PORT_END:-27003}"
     environment:
