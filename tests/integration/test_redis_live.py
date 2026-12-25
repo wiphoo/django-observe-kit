@@ -7,6 +7,8 @@ test that can also checks that the caller sees the same exception as without
 
 import asyncio
 import socket
+import subprocess
+import sys
 from typing import Any
 
 import pytest
@@ -379,3 +381,39 @@ def test_cache_failure_raises_the_same_exception(redis_capture):
     assert after == before
     assert before[0] == "ConnectionError"
     redis_capture.assert_clean(KEY)
+
+
+# A child process, because trace.set_tracer_provider() works once per process and other
+# integration tests set it. init_redis() first, the provider later, as docs/redis.md shows.
+_CHILD = """
+import sys
+from opentelemetry import trace
+from opentelemetry.sdk.trace import TracerProvider
+from opentelemetry.sdk.trace.export import ConsoleSpanExporter, SimpleSpanProcessor
+from observe_kit.redis_integration import init_redis
+init_redis()
+provider = TracerProvider()
+provider.add_span_processor(SimpleSpanProcessor(ConsoleSpanExporter()))
+trace.set_tracer_provider(provider)
+import redis
+c = redis.Redis(port=int(sys.argv[1]))
+c.set("k:" + sys.argv[2], sys.argv[3])
+try:
+    c.execute_command("NOSUCHCMD", sys.argv[4])
+except redis.ResponseError:
+    pass
+"""
+
+
+def test_global_provider_set_after_init_receives_spans(redis_port):
+    child_markers = ("secretval-1", "secretval-2", "secretarg-3")
+    out = subprocess.run(
+        [sys.executable, "-I", "-c", _CHILD, str(redis_port), *child_markers],
+        capture_output=True,
+        text=True,
+        timeout=60,
+        check=True,
+    )
+    output = out.stdout + out.stderr
+    assert '"name": "SET"' in out.stdout and '"name": "NOSUCHCMD"' in out.stdout
+    assert not [m for m in child_markers if m in output]
