@@ -10,12 +10,12 @@ All notable changes to this project will be documented in this file.
 - **More header names are removed.** `proxy-authorization`, `x-authorization`, `x-auth-token`, `x-token`, `x-api-token`, `x-vault-token`, `x-secret`, `x-csrftoken`, `x-csrf-token`, `x-xsrf-token`, `x-hub-signature`, `x-hub-signature-256`, `stripe-signature`, `x-slack-signature` and `api-key` are now in `DROP_HEADERS`. Like `authorization`, the key and its value are removed from Sentry request headers, `HTTP_*` environment keys, request and attached data and URL queries, from log and audit payloads, and from URL queries in OpenTelemetry span text. In the `http.target` attribute the key is kept and the value becomes `REDACTED`. `name=value` text is matched for the credential names only, as before for names such as `x-api-key`.
 - **Operator rules:** an `EXTRA_MASK_FIELDS` or `EXTRA_HASH_FIELDS` rule for one of the new credential names is applied instead of `[Filtered]`, as for the existing names; in the `http.target` attribute the value stays `REDACTED`. For the new `DROP_HEADERS` names, removal wins over such a rule, as it does for `authorization`. Built-in names cannot be switched off one by one.
 - **Audit rows permanently lose these values.** From this version on, `audit()` stores `[Filtered]` for the credential-list values and does not store the `DROP_HEADERS` keys, so the original values cannot be recovered from the audit log. Rows written by earlier versions are not changed. Anything that reads these values from Sentry, audit rows, logs or span attributes stops seeing them.
-- **Sentry events: in a list, tuple or set that you attach, the item after a listed credential name is now replaced with `[Filtered]`,** wherever the list sits. The names are the credential list and `DROP_HEADERS`. A list that holds such a name as its last item, or followed by an empty string or `None`, is kept.
+- **Sentry events: in a list or tuple that you attach, the item after a listed credential name is now replaced with `[Filtered]`,** wherever the list sits. The names are the credential list and `DROP_HEADERS`. A list that holds such a name as its last item, or followed by an empty string or `None`, is kept with that item as it is.
 
 ### Changed
 
 - Credential lists: eight more names are redacted and fifteen more header names are removed (see Upgrade notes).
-- Sentry events: the item after a listed credential name in an attached list, tuple or set is replaced with `[Filtered]` (see Upgrade notes).
+- Sentry events: the item after a listed credential name in an attached list or tuple is replaced with `[Filtered]` (see Upgrade notes).
 
 ### Fixed
 

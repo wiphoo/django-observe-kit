@@ -1001,8 +1001,10 @@ _ATTACHED_SECRET_NAMES: FrozenSet[str] = BODY_SECRET_KEYS | frozenset(DROP_HEADE
 
 def _names_a_credential(item: Any) -> bool:
     if isinstance(item, str):
+        if len(item) > 64:
+            return False
         text = item.lower()
-        return len(text) <= 64 and (
+        return (
             text in _ATTACHED_SECRET_NAMES
             or ("'" in text or '"' in text)
             and _secret_name(text) in _ATTACHED_SECRET_NAMES
@@ -1017,7 +1019,9 @@ def _names_a_credential(item: Any) -> bool:
 def _redact_following_values(source: List[Any], out: List[Any]) -> None:
     """Replace ``out[i + 1]`` where ``source[i]`` is a credential name (decided on ``source``)."""
     for i in range(len(source) - 1):
-        if _names_a_credential(source[i]) and source[i + 1] not in ("", None):
+        following = source[i + 1]
+        empty = following is None or (isinstance(following, str) and str.__eq__(following, ""))
+        if not empty and _names_a_credential(source[i]):
             out[i + 1] = _REDACTED
 
 

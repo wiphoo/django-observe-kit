@@ -7,7 +7,7 @@ import pytest
 import sentry_sdk
 
 from observe_kit.pii_rules import PiiLevel
-from observe_kit.sentry.config import scrub_event
+from observe_kit.sentry.config import _names_a_credential, scrub_event
 from tests.unit.test_sentry_app_data_credentials import _capture
 
 SECRET = "hunter2-RAW"
@@ -125,3 +125,48 @@ def test_operator_hash_rule_on_a_slot_list_applies_once() -> None:
     value = out["extra"]["form"][0][1]
     assert isinstance(value, str) and len(value) == 64
     assert out["extra"]["form"][1] == ["k", KEEP]
+
+
+@pytest.mark.parametrize(
+    "rules",
+    [
+        {"extra_drop": frozenset({"password"})},
+        {"extra_mask": frozenset({"password"})},
+        {"extra_hash": frozenset({"password"})},
+    ],
+)
+def test_operator_rules_do_not_apply_to_the_item_after_a_name_in_a_list(
+    rules: Dict[str, Any],
+) -> None:
+    event = {"extra": {"other": ["a", "password", SECRET]}}
+    out = scrub_event(event, None, PiiLevel.SENSITIVE, hash_salt="pepper", **rules)
+    assert out["extra"]["other"] == ["a", "password", "[Filtered]"]
+
+
+class _Unequal:
+    def __eq__(self, other: object) -> bool:
+        raise ValueError("not comparable")
+
+    __hash__ = None  # type: ignore[assignment]
+
+
+def test_an_item_that_cannot_be_compared_after_a_name_does_not_raise() -> None:
+    item = _Unequal()
+    out = scrub_event({"extra": {"other": ["password", item]}}, level=PiiLevel.BASIC)
+    assert out["extra"]["other"][0] == "password"
+
+
+def test_an_empty_bytes_item_after_a_name_is_redacted() -> None:
+    out = scrub_event({"extra": {"other": ["password", b""]}}, level=PiiLevel.BASIC)
+    assert out["extra"]["other"] == ["password", "[Filtered]"]
+
+
+class _NoLower(str):
+    def lower(self) -> str:
+        raise RuntimeError("lower")
+
+
+def test_long_items_are_not_examined_as_names() -> None:
+    assert _names_a_credential(_NoLower("x" * 65)) is False
+    with pytest.raises(RuntimeError):
+        _names_a_credential(_NoLower("x" * 64))
