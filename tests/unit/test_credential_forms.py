@@ -40,6 +40,21 @@ FORMS = [
     ('{"cookie": "a=s3cr3t; b=2"}', '{"cookie": "REDACTED"}'),
     ("password: s3,cr3t&x;y", "password: REDACTED"),
     ("password: 'unclosed s3cr3t", "password: 'REDACTED"),
+    ("password: (hunter2)", "password: (REDACTED)"),
+    ("token: [abc]", "token: [REDACTED]"),
+    ('{"token": ["a"]}', '{"token": ["REDACTED"]}'),
+    ("token: {abc", "token: {REDACTED"),
+    ("password: {a: 1}", "password: {REDACTED: 1}"),
+    ("password: a\\b", "password: REDACTED"),
+    ("token: C:\\Users\\x", "token: REDACTED"),
+    ("--password = x", "--password = REDACTED"),
+    ("--password => x", "--password => REDACTED"),
+    ("password: basic abc", "password: REDACTED abc"),
+    (
+        'Authorization: Digest username="u", realm="r", response="x"',
+        'Authorization: Digest username="REDACTED", realm="r", response="REDACTED"',
+    ),
+    ('Cookie: a=1; b="x" y', "Cookie: REDACTED"),
     ("{'token': 'a\\'b'}", "{'token': 'REDACTED'}"),
 ]
 
@@ -63,7 +78,6 @@ KEPT = [
     "cfg.password: x",
     "code: 404",
     "key: user:1",
-    "password: {a: 1}",
 ]
 # URL query pairs belong to the URL passes: the new rule never touches them.
 URL_OWNED = {
@@ -346,3 +360,38 @@ def test_ordinary_text_without_a_value_is_kept(text: str) -> None:
     fresh = "".join(list(text))
 
     assert redact_bare_credentials(fresh) is fresh
+
+
+_RUN_PREFIXES = [
+    "password: ",
+    "password",
+    '"password": ',
+    "--password ",
+    "authorization: ",
+    "authorization: digest ",
+    "cookie: ",
+    "token = ",
+    "x-api-key=",
+]
+_RUN_CHARS = ["\\", '"', "'", ":", " ", "\t", "-", "(", "[", "{", "=", ">", "<", ",", ".", ";"]
+
+
+@pytest.mark.parametrize("char", _RUN_CHARS)
+@pytest.mark.parametrize("prefix", _RUN_PREFIXES)
+def test_a_long_run_after_a_name_scales_linearly(prefix: str, char: str) -> None:
+    from observe_kit.sentry.scrub.credential_forms import redact_credential_forms
+
+    assert_scales_linearly(lambda n: prefix + char * n, redact_credential_forms, 60_000)
+
+
+@pytest.mark.parametrize("char", ["\\", '"', "(", " "])
+@pytest.mark.parametrize("prefix", ["password: ", "password", '"password": '])
+def test_a_megabyte_run_after_a_name_is_fast(prefix: str, char: str) -> None:
+    import time
+
+    text = prefix + char * 1_000_000
+    started = time.perf_counter()
+
+    redact_bare_credentials(text)
+
+    assert time.perf_counter() - started < 3
