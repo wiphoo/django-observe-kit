@@ -362,13 +362,18 @@ def test_operator_rules_win_for_added_credential_names(
     with observe_kit_settings(config_):
         stored, fields, extra, data, target = _credential_outputs(name, level, config_)
 
-    # The SDK's own scrubber filters its default names in request data first, so the
-    # rule then sees the text ``[Filtered]``: a mask gives ``[F***``, a hash its digest.
     want = expected[level.name]
+    data_want = want
+    if name in DEFAULT_DENYLIST:
+        # The SDK's own scrubber filters this name at the top level of request data
+        # first, so the rule sees the text ``[Filtered]``. A hash is active at
+        # ``SENSITIVE`` only.
+        if "EXTRA_MASK_FIELDS" in setting:
+            data_want = "[F***"
+        elif level is PiiLevel.SENSITIVE:
+            data_want = _hashed("[Filtered]")
     assert [stored, fields, extra] == [want] * 3
-    assert data in (
-        {"[Filtered]", "[F***", _hashed("[Filtered]"), want} if name in DEFAULT_DENYLIST else {want}
-    )
+    assert data == data_want
     assert target == f"/ok?{name}=REDACTED&page=2"
 
 
