@@ -363,7 +363,8 @@ def hyperdx_url() -> str:
 REDIS_AUTH_PASSWORD = "observe-kit-test-pw"  # the redis-auth service's --requirepass
 REDIS_LOGGER = "observe_kit.redis"
 # Secret markers, built at run time so they are not in source context. RUN makes every key
-# unique per process, so two runs against one server (xdist, shared stack) cannot clash.
+# unique per process, so standalone tests can share a server. Cluster tests move slots, so two
+# runs of the cluster file must not share one cluster in parallel (no xdist, no shared stack).
 ARG = "secret" + "-arg"
 KEY = "secret" + "-key"
 VALUE = "secret" + "val"
@@ -453,9 +454,8 @@ class Redirect:
     """Make a Redis Cluster answer MOVED or ASK for the slot of ``key``.
 
     ``moved()`` migrates the slot (and any keys in it) to the next node; ``ask()`` leaves it
-    half migrated. Call ``restore()`` in a ``finally`` block: it ends a half migration, moves
-    the slot back to the node that owned it when the ``Redirect`` was made, and deletes the
-    keys left in the slot, so repeated runs against one stack do not pile up state.
+    half migrated. Call ``restore()`` in a ``finally`` block: it only ends a half migration.
+    The slot stays on the node it moved to, and its keys stay where they are.
     """
 
     def __init__(self, nodes: list[tuple[str, int]], key: str) -> None:
@@ -465,7 +465,6 @@ class Redirect:
         self.ports = [port for _, port in nodes]
         self.admin = {p: redis.Redis(port=p, decode_responses=True) for p in self.ports}
         self.slot = key_slot(key.encode())
-        self.origin = self._owner()
 
     def _owner(self) -> int:
         for start, end, primary, *_ in self.admin[self.ports[0]].execute_command("CLUSTER SLOTS"):
@@ -504,14 +503,9 @@ class Redirect:
         self.admin[src].execute_command("CLUSTER SETSLOT", self.slot, "MIGRATING", ids[dst])
 
     def restore(self) -> None:
+        """End a half migration (STABLE on every node). Slot ownership may stay moved."""
         for p in self.ports:
             self.admin[p].execute_command("CLUSTER SETSLOT", self.slot, "STABLE")
-        owner = self._owner()
-        if owner != self.origin:
-            self._migrate(owner, self.origin)
-        keys = self.admin[self.origin].execute_command("CLUSTER GETKEYSINSLOT", self.slot, 1000)
-        if keys:
-            self.admin[self.origin].delete(*keys)
         for client in self.admin.values():
             client.close()
 
@@ -563,24 +557,19 @@ class RedisCapture:
         return "\n".join(parts)
 
     def assert_clean(self, *markers: str, logs: bool = True) -> None:
-        """Assert no marker is in the spans, logs or metrics, and that they are not empty.
+        """Assert no marker is in the spans, logs or metrics.
 
-        An empty capture would pass any leak check, so spans and metrics must be present,
-        and so must log records unless the test says it expects none (``logs=False``).
+        An empty capture would pass any leak check, so this test's spans must be present,
+        and so must its log records unless the test says it expects none (``logs=False``).
+        Metrics are process-wide, so tests prove them with count deltas instead.
         """
         assert self.spans(), "no spans were captured, so nothing was checked"
-        assert self.total_all(), "no redis_commands_total samples, so nothing was checked"
         if logs:
             assert self.records(), "no redis log records were captured, so nothing was checked"
         text = self.text()
         leaked = [m for m in markers if m in text]
         # name the marker only: the captured text may hold other secrets
         assert not leaked, f"leaked into spans, logs or metrics: {leaked}"
-
-    def total_all(self) -> bool:
-        from prometheus_client import generate_latest
-
-        return "redis_commands_total{" in generate_latest().decode()
 
 
 @pytest.fixture

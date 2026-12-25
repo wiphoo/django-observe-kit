@@ -359,6 +359,96 @@ def test_cluster_commands_while_watching(kind, redirect, redis_cluster_nodes, re
     redis_capture.assert_clean(*MARKERS)
 
 
+def _plain_sync_scenario(client: RedisCluster, tag: str) -> list[tuple[str, str, str]]:
+    """Plain calls on a sync cluster client: no asyncio, no adapter."""
+    key, string_key = f"{tag}:{KEY}", f"{tag}:{KEY}-s"
+    out: list[tuple[str, str, str]] = []
+
+    def step(name: str, call: Callable[[], Any]) -> None:
+        try:
+            call()
+            out.append((name, "ok", ""))
+        except Exception as exc:
+            out.append((name, *_failure(exc)))
+
+    def ok_pipeline() -> None:
+        pipe = client.pipeline()
+        pipe.set(key, VALUE)
+        pipe.get(key)
+        pipe.execute()
+
+    def failing_pipeline() -> None:
+        pipe = client.pipeline()
+        pipe.lpush(string_key, VALUE)
+        pipe.get(key)
+        pipe.execute()
+
+    def watch_error() -> None:
+        with client.pipeline(transaction=True) as pipe:
+            pipe.watch(key)
+            client.set(key, "other")  # a second writer
+            pipe.multi()
+            pipe.set(key, "x")
+            pipe.execute()
+
+    step("set", lambda: client.set(string_key, VALUE))
+    step("wrong type", lambda: client.lpush(string_key, VALUE))
+    step("pipeline", ok_pipeline)
+    step("failing pipeline", failing_pipeline)
+    if VERSION >= (6, 2):
+        step("watch error", watch_error)
+    return out
+
+
+def test_sync_cluster_without_an_event_loop(redis_cluster_nodes, redis_capture):
+    tag = _tag()
+    ask_key = f"{_tag()}:{KEY}"  # absent from the cluster, so ASK is what the server answers
+    target = Redirect(redis_cluster_nodes, ask_key)
+    transactions = VERSION >= (6, 2)
+
+    def run(call: Callable[[RedisCluster], Any], **kwargs: Any) -> Any:
+        client = _sync_client(redis_cluster_nodes, **kwargs)
+        try:
+            return call(client)
+        finally:
+            client.close()
+
+    def watch_on_ask(client: RedisCluster) -> tuple[str, str]:
+        try:
+            client.get(ask_key)
+            target.ask()
+            with client.pipeline(transaction=True) as pipe:
+                pipe.watch(ask_key)
+        except Exception as exc:
+            return _failure(exc)
+        finally:
+            target.restore()
+        return "ok", ""
+
+    no_retry = {"retry": redis.retry.Retry(redis.backoff.NoBackoff(), 0)}
+    before = run(lambda c: _plain_sync_scenario(c, tag))  # init_redis() not called yet
+    if transactions:
+        ask_before = run(watch_on_ask, **no_retry)
+    redis_capture.start()
+    snap = _snapshot(redis_capture)
+    after = run(lambda c: _plain_sync_scenario(c, tag))
+    delta = _delta(redis_capture, snap)
+    assert after == before  # same classes and messages
+    assert [n for _, n, _ in after[:2]] == ["ok", "ResponseError"]
+    assert after[3][1] == "ResponseError"
+    assert delta[("LPUSH", "error")] == 1
+    assert delta[("PIPELINE", "error")] == 1
+    assert delta[("PIPELINE", "ok")] == (2 if transactions else 1)
+    if transactions:
+        assert after[4][1] == "WatchError"
+        assert delta[("WATCH", "ok")] == 1
+        assert ("WATCH", "error") not in delta
+        ask_after = run(watch_on_ask, **no_retry)
+        assert ask_before[0] != "ok"  # redis-py raises AskError for WATCH on an ASK slot
+        assert ask_after == ask_before
+    redis_capture.assert_clean(*MARKERS)
+
+
 @needs_transactions
 @pytest.mark.parametrize("kind", KINDS)
 def test_cluster_watch_on_an_ask_slot_raises_the_same_exception(
