@@ -16,7 +16,13 @@ def cgi_header_name(key: str) -> Optional[str]:
 
 
 DEFAULT_PII_LEVEL = "BASIC"
-DROP_HEADERS = {"authorization", "cookie", "set-cookie", "x-api-key", "x-access-token"}
+DROP_HEADERS = {
+    "authorization", "cookie", "set-cookie", "x-api-key", "x-access-token",
+    "proxy-authorization", "x-authorization", "x-auth-token", "x-token", "x-api-token",
+    "x-vault-token", "x-secret", "x-csrftoken", "x-csrf-token", "x-xsrf-token",
+    "x-hub-signature", "x-hub-signature-256", "stripe-signature", "x-slack-signature",
+    "api-key",
+}  # fmt: skip
 MASK_FIELDS = {"email", "phone"}
 HASH_FIELDS = {"user-agent", "ip"}
 
@@ -29,7 +35,8 @@ QUERY_SECRET_KEYS = frozenset(
         "token", "password", "passwd", "secret", "api_key", "apikey", "access_token",
         "refresh_token", "signature", "sig", "code", "session", "key",
         "x-amz-signature", "x-amz-credential", "x-amz-security-token", "awsaccesskeyid",
-        "x-goog-signature",
+        "x-goog-signature", "password1", "password2", "old_password", "new_password1",
+        "new_password2", "csrfmiddlewaretoken", "client_secret", "id_token",
     }
 )  # fmt: skip
 # Marker for a redacted query value (OTel semconv). Bracket-free so a rescan of the

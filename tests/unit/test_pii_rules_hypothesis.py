@@ -7,6 +7,7 @@ import pytest
 from hypothesis import given
 from hypothesis import strategies as st
 
+from observe_kit.conf import DROP_HEADERS
 from observe_kit.pii_rules import PiiLevel, sanitize_headers, sanitize_query_params
 
 
@@ -50,12 +51,7 @@ def test_sanitize_headers_masks_email_consistently(email: str, level: PiiLevel) 
 
 @given(
     params=st.dictionaries(
-        keys=st.text(min_size=1, max_size=30).filter(
-            lambda k: (
-                k.lower()
-                not in {"authorization", "cookie", "x-api-key", "x-access-token", "set-cookie"}
-            )
-        ),
+        keys=st.text(min_size=1, max_size=30).filter(lambda k: k.lower() not in DROP_HEADERS),
         values=st.one_of(
             st.text(min_size=0, max_size=100),
             st.integers(),
