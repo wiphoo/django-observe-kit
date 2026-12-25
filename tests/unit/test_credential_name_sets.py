@@ -2,12 +2,14 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
 import logging
 from collections.abc import Callable, Iterator
 from typing import Any
 
 import pytest
+import sentry_sdk
 from django.test import RequestFactory
 
 from observe_kit.audit.models import AuditLog
@@ -20,6 +22,7 @@ from observe_kit.otel.sanitize import scrub_span_text
 from observe_kit.pii_rules import PiiConfig, PiiLevel, get_pii_config, sanitize_body, set_pii_config
 from observe_kit.sentry import config
 from observe_kit.sentry.config import _PiiOpts, _scrub_text
+from tests.unit.test_sentry_app_data_credentials import _capture
 
 SECRET = "s3cretVALUE9"
 CREDENTIAL_NAMES = [
@@ -197,15 +200,139 @@ def test_ordinary_names_are_kept(name: str) -> None:
     assert name not in DROP_HEADERS | BODY_SECRET_KEYS
 
 
+LEVELS = [PiiLevel.BASIC, PiiLevel.SENSITIVE]
+
+
+def _attach_everywhere(name: str) -> Callable[[Any], None]:
+    def attach(scope: Any) -> None:
+        scope.set_extra("form", {name: SECRET, "other": "ok"})
+        scope.set_context("c", {name: SECRET})
+        scope.set_tag(name, SECRET)
+        scope.set_user({"data": {name: SECRET}})
+        sentry_sdk.add_breadcrumb(data={name: SECRET})
+
+        def request_fields(event: Any, hint: Any) -> Any:
+            event["request"] = {
+                "url": f"https://h.test/p?{name}={SECRET}&page=2",
+                "headers": {name: SECRET},
+                "data": {name: SECRET},
+            }
+            return event
+
+        scope.add_event_processor(request_fields)
+
+    return attach
+
+
+def _sent_values(name: str, level: PiiLevel) -> dict[str, Any]:
+    (sent,) = _capture(_attach_everywhere(name), level)
+    return {
+        "extra": sent["extra"]["form"],
+        "context": sent["contexts"]["c"],
+        "tags": sent["tags"],
+        "user": sent["user"]["data"],
+        "breadcrumb": sent["breadcrumbs"]["values"][-1]["data"],
+        "data": sent["request"]["data"],
+    }
+
+
+@pytest.mark.parametrize("level", LEVELS)
+@pytest.mark.parametrize("name", CREDENTIAL_NAMES)
+def test_added_names_through_the_sdk_scope_apis(name: str, level: PiiLevel) -> None:
+    values = _sent_values(name, level)
+
+    assert values == {
+        "extra": {name: "[Filtered]", "other": "ok"},
+        "context": {name: "[Filtered]"},
+        "tags": {name: "[Filtered]"},
+        "user": {name: "[Filtered]"},
+        "breadcrumb": {name: "[Filtered]"},
+        "data": {name: "[Filtered]"},
+    }
+
+
+@pytest.mark.parametrize("level", LEVELS)
+@pytest.mark.parametrize("name", HEADER_NAMES)
+def test_added_header_names_through_the_sdk_scope_apis(name: str, level: PiiLevel) -> None:
+    values = _sent_values(name, level)
+
+    assert values == {
+        "extra": {"other": "ok"},
+        "context": {},
+        "tags": {},
+        "user": {},
+        "breadcrumb": {},
+        "data": {},
+    }
+
+
+def _hashed(value: str) -> str:
+    return hashlib.sha256(("salt" + value).encode()).hexdigest()
+
+
+def _credential_outputs(name: str, level: PiiLevel, settings: dict[str, Any]) -> list[Any]:
+    """The value each sink writes for ``name`` under the operator ``settings``."""
+    set_pii_config(PiiConfig(levels={"audit": level.name, "otel": level.name}))
+    stored = _stored(audit(action="x", extra={name: SECRET}))
+    fields = sanitize_body(
+        {name: SECRET},
+        level,
+        extra_mask=frozenset(settings.get("EXTRA_MASK_FIELDS", ())),
+        extra_hash=frozenset(settings.get("EXTRA_HASH_FIELDS", ())),
+        hash_salt="salt",
+        redact_keys=BODY_SECRET_KEYS,
+    )
+    sent = _sent_values(name, level)
+    target = _sanitized_target(RequestFactory().get(f"/ok?{name}={SECRET}&page=2"))
+    return [stored[name], fields[name], sent["extra"][name], sent["data"][name], target]
+
+
+@pytest.mark.parametrize("level", LEVELS)
 @pytest.mark.parametrize(
     ("setting", "expected"),
     [
-        ({"EXTRA_MASK_FIELDS": ["password1"]}, {"password1": "s3***"}),
-        ({"EXTRA_DROP_HEADERS": ["password1"]}, {}),
+        ({"EXTRA_MASK_FIELDS": ["NAME"]}, {"BASIC": "s3***", "SENSITIVE": "s3***"}),
+        ({"EXTRA_HASH_FIELDS": ["NAME"]}, {"BASIC": "[Filtered]", "SENSITIVE": _hashed(SECRET)}),
     ],
+    ids=["mask", "hash"],
 )
-def test_operator_rules_win_for_added_names(
-    observe_kit_settings: Any, setting: dict[str, Any], expected: dict[str, Any]
+@pytest.mark.parametrize("name", CREDENTIAL_NAMES)
+def test_operator_rules_win_for_added_credential_names(
+    observe_kit_settings: Any,
+    name: str,
+    setting: dict[str, Any],
+    expected: dict[str, str],
+    level: PiiLevel,
 ) -> None:
-    with observe_kit_settings(setting):
-        assert _stored(audit(action="x", extra={"password1": SECRET})) == expected
+    config_ = {key: [name] for key in setting} | {"PII_HASH_SALT": "salt"}
+    with observe_kit_settings(config_):
+        stored, fields, extra, data, target = _credential_outputs(name, level, config_)
+
+    assert [stored, fields, extra, data] == [expected[level.name]] * 4
+    assert target == f"/ok?{name}=REDACTED&page=2"
+
+
+@pytest.mark.parametrize("level", LEVELS)
+@pytest.mark.parametrize("rule", ["EXTRA_MASK_FIELDS", "EXTRA_HASH_FIELDS"])
+@pytest.mark.parametrize("name", HEADER_NAMES)
+def test_added_header_names_are_removed_despite_operator_rules(
+    observe_kit_settings: Any, name: str, rule: str, level: PiiLevel
+) -> None:
+    config_ = {rule: [name], "PII_HASH_SALT": "salt"}
+    set_pii_config(PiiConfig(levels={"audit": level.name, "otel": level.name}))
+    with observe_kit_settings(config_):
+        stored = _stored(audit(action="x", extra={name: SECRET, "other": "ok"}))
+        fields = sanitize_body(
+            {name: SECRET, "other": "ok"},
+            level,
+            extra_mask=frozenset(config_.get("EXTRA_MASK_FIELDS", ())),
+            extra_hash=frozenset(config_.get("EXTRA_HASH_FIELDS", ())),
+            hash_salt="salt",
+        )
+        sent = _sent_values(name, level)
+        target = _sanitized_target(RequestFactory().get(f"/ok?{name}={SECRET}&page=2"))
+
+    assert stored == fields == {"other": "ok"}
+    assert sent["extra"] == {"other": "ok"}
+    assert sent["data"] == {}
+    assert target == f"/ok?{name}=REDACTED&page=2"
