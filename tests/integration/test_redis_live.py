@@ -12,6 +12,8 @@ from typing import Any
 import pytest
 import redis
 import redis.asyncio
+from django.core.cache import caches
+from django.test import override_settings
 
 from tests.integration.conftest import REDIS_AUTH_PASSWORD
 
@@ -310,3 +312,70 @@ def test_right_password_works_and_auth_never_gets_a_prefix(redis_auth_port, redi
     for span in redis_capture.spans():
         if span.name in {"AUTH", "HELLO"}:
             assert "redis.key_prefix" not in span.attributes
+
+
+def _cache(port: int, **options: Any) -> dict[str, Any]:
+    return {
+        "default": {
+            "BACKEND": "django.core.cache.backends.redis.RedisCache",
+            "LOCATION": f"redis://127.0.0.1:{port}",
+            **options,
+        }
+    }
+
+
+def test_default_cache_records_documented_prefix_only(redis_port, redis_capture):
+    redis_capture.start()
+    with override_settings(CACHES=_cache(redis_port)):
+        cache = caches["default"]
+        cache.set("user-8472:cart", VALUE)
+        assert cache.get("user-8472:cart") == VALUE
+        cache.get_many(["a:1", "b:2"])
+        cache.delete_many(["a:1"])
+        cache.delete("user-8472:cart")
+    redis_capture.assert_clean(VALUE, "cart")
+    prefixes = {s.attributes.get("redis.key_prefix") for s in redis_capture.spans()}
+    assert "user-8472" in prefixes  # docs/redis.md "Key prefix": digits are recorded
+    assert redis_capture.total("MGET") >= 1 and redis_capture.total("DEL") >= 1
+
+
+def test_cache_key_prefix_setting_hides_the_application_key(redis_port, redis_capture):
+    redis_capture.start()
+    with override_settings(CACHES=_cache(redis_port, KEY_PREFIX="tenantx")):
+        cache = caches["default"]
+        cache.set("user-8472:cart", VALUE)
+        assert cache.get("user-8472:cart") == VALUE
+        cache.delete("user-8472:cart")
+    assert {s.attributes.get("redis.key_prefix") for s in redis_capture.spans()} == {"tenantx"}
+    redis_capture.assert_clean("user-8472", "cart", VALUE)
+
+
+def test_cache_key_prefix_off_by_default(redis_port, redis_capture):
+    redis_capture.start(key_prefix=False)
+    with override_settings(CACHES=_cache(redis_port, KEY_PREFIX="tenantx")):
+        cache = caches["default"]
+        cache.set("user-8472:cart", VALUE)
+        cache.delete("user-8472:cart")
+    assert redis_capture.spans()
+    assert all("redis.key_prefix" not in s.attributes for s in redis_capture.spans())
+    redis_capture.assert_clean("tenantx", "user-8472", VALUE)
+
+
+def test_cache_failure_raises_the_same_exception(redis_capture):
+    closed = _closed_port()
+    key = f"k:{KEY}"
+
+    def failure() -> tuple[str, str]:
+        with override_settings(CACHES=_cache(closed)):
+            try:
+                caches["default"].get(key)
+            except Exception as exc:
+                return type(exc).__name__, str(exc)
+        return "ok", ""
+
+    before = failure()
+    redis_capture.start()
+    after = failure()
+    assert after == before
+    assert before[0] == "ConnectionError"
+    redis_capture.assert_clean(KEY)
