@@ -19,7 +19,16 @@ from observe_kit.context import reset_request_context
 from observe_kit.log_sanitize import sanitize_record
 from observe_kit.otel.middleware import _sanitized_target
 from observe_kit.otel.sanitize import scrub_span_text
-from observe_kit.pii_rules import PiiConfig, PiiLevel, get_pii_config, sanitize_body, set_pii_config
+from observe_kit.pii_rules import (
+    PiiConfig,
+    PiiLevel,
+    get_pii_config,
+    sanitize_body,
+    sanitize_headers,
+    sanitize_mapping,
+    sanitize_query_params,
+    set_pii_config,
+)
 from observe_kit.sentry import config
 from observe_kit.sentry.config import _PiiOpts, _scrub_text
 from tests.unit.test_sentry_app_data_credentials import _capture
@@ -64,8 +73,8 @@ def _isolate() -> Iterator[None]:
     reset_request_context()
 
 
-def _scrub(event: dict[str, Any]) -> dict[str, Any]:
-    return config.scrub_event(event, level=PiiLevel.BASIC)  # type: ignore[no-any-return]
+def _scrub(event: dict[str, Any], level: PiiLevel = PiiLevel.BASIC) -> dict[str, Any]:
+    return config.scrub_event(event, level=level)
 
 
 def _stored(entry: AuditLog) -> Any:
@@ -78,11 +87,11 @@ def _log_message(text: str) -> str:
     return sanitize_record(record, format_exception=str).getMessage()
 
 
-def _sentry_text(text: str) -> str:
-    return _scrub_text(text, _PiiOpts(level=PiiLevel.BASIC))
+def _sentry_text(text: str, level: PiiLevel = PiiLevel.BASIC) -> str:
+    return _scrub_text(text, _PiiOpts(level=level))
 
 
-def _credential_sentry(name: str) -> None:
+def _credential_sentry(name: str, level: PiiLevel) -> None:
     out = _scrub(
         {
             "request": {
@@ -91,7 +100,8 @@ def _credential_sentry(name: str) -> None:
                 "data": {name.upper(): SECRET, "other": "ok"},
             },
             "extra": {"form": {name: SECRET, "other": "ok"}},
-        }
+        },
+        level,
     )
     assert out["request"]["url"] == f"https://h.test/p?{name}=REDACTED&page=2"
     assert out["request"]["query_string"] == f"{name}=REDACTED&page=2"
@@ -99,28 +109,37 @@ def _credential_sentry(name: str) -> None:
     assert out["extra"]["form"] == {name: "[Filtered]", "other": "ok"}
 
 
-def _credential_text(name: str) -> None:
-    for scrub in (scrub_span_text, _log_message, _sentry_text):
+def _credential_text(name: str, level: PiiLevel) -> None:
+    for scrub in (scrub_span_text, _log_message):
         assert scrub(f"failed {name}={SECRET}") == f"failed {name}=REDACTED"
+    assert _sentry_text(f"failed {name}={SECRET}", level) == f"failed {name}=REDACTED"
 
 
-def _credential_log_fields(name: str) -> None:
+def _credential_log_fields(name: str, level: PiiLevel) -> None:
     body = {name: SECRET, "nested": [{name.upper(): SECRET}], "other": "ok"}
-    cleaned = sanitize_body(body, PiiLevel.BASIC, redact_keys=BODY_SECRET_KEYS)
+    cleaned = sanitize_body(body, level, redact_keys=BODY_SECRET_KEYS)
     assert cleaned == {name: "[Filtered]", "nested": [{name.upper(): "[Filtered]"}], "other": "ok"}
 
 
-def _credential_audit(name: str) -> None:
+def _credential_audit(name: str, level: PiiLevel) -> None:
     stored = _stored(audit(action="x", extra={name: SECRET, "other": "ok"}))
     assert stored == {name: "[Filtered]", "other": "ok"}
 
 
-def _credential_otel_target(name: str) -> None:
+def _credential_request_context(name: str, level: PiiLevel) -> None:
+    """Headers and query parameters get field rules only, no credential redaction."""
+    values = {name: SECRET, "other": "ok"}
+
+    assert sanitize_headers(values, level) == values
+    assert sanitize_query_params(values, level) == values
+
+
+def _credential_otel_target(name: str, level: PiiLevel) -> None:
     target = _sanitized_target(RequestFactory().get(f"/ok?{name}={SECRET}&page=2"))
     assert target == f"/ok?{name}=REDACTED&page=2"
 
 
-def _header_sentry(name: str) -> None:
+def _header_sentry(name: str, level: PiiLevel) -> None:
     env_key = "HTTP_" + name.upper().replace("-", "_")
     out = _scrub(
         {
@@ -129,29 +148,39 @@ def _header_sentry(name: str) -> None:
                 "headers": {name.title(): SECRET, "Accept": "ok"},
                 "env": {env_key: SECRET, "SERVER_NAME": "ok"},
             }
-        }
+        },
+        level,
     )
     assert out["request"]["url"] == "https://h.test/p?page=2"
     assert out["request"]["headers"] == {"Accept": "ok"}
     assert out["request"]["env"] == {"SERVER_NAME": "ok"}
 
 
-def _header_log_fields(name: str) -> None:
+def _header_log_fields(name: str, level: PiiLevel) -> None:
     body = {name.title(): SECRET, "other": "ok"}
-    assert sanitize_body(body, PiiLevel.BASIC) == {"other": "ok"}
+    assert sanitize_body(body, level) == {"other": "ok"}
 
 
-def _header_audit(name: str) -> None:
+def _header_audit(name: str, level: PiiLevel) -> None:
     assert _stored(audit(action="x", extra={name.title(): SECRET, "other": "ok"})) == {
         "other": "ok"
     }
 
 
-def _header_otel_target(name: str) -> None:
+def _header_request_context(name: str, level: PiiLevel) -> None:
+    values = {name.title(): SECRET, "other": "ok"}
+
+    assert sanitize_headers(values, level) == {"other": "ok"}
+    assert sanitize_query_params(values, level) == {"other": "ok"}
+    assert sanitize_mapping(values, level, set(DROP_HEADERS), set(), set(), "") == {"other": "ok"}
+
+
+def _header_otel_target(name: str, level: PiiLevel) -> None:
     target = _sanitized_target(RequestFactory().get(f"/ok?{name}={SECRET}&page=2"))
     assert target == f"/ok?{name}=REDACTED&page=2"
 
 
+@pytest.mark.parametrize("level", [PiiLevel.BASIC, PiiLevel.SENSITIVE])
 @pytest.mark.parametrize("name", CREDENTIAL_NAMES)
 @pytest.mark.parametrize(
     "check",
@@ -160,24 +189,36 @@ def _header_otel_target(name: str) -> None:
         _credential_text,
         _credential_log_fields,
         _credential_audit,
+        _credential_request_context,
         _credential_otel_target,
     ],
     ids=lambda f: f.__name__.removeprefix("_credential_"),
 )
-def test_added_names_are_handled_by_every_sink(name: str, check: Callable[[str], None]) -> None:
-    check(name)
+def test_added_names_are_handled_by_every_sink(
+    name: str, check: Callable[[str, PiiLevel], None], level: PiiLevel
+) -> None:
+    set_pii_config(PiiConfig(levels={sink: level.name for sink in ("logs", "otel", "audit")}))
+    check(name, level)
 
 
+@pytest.mark.parametrize("level", [PiiLevel.BASIC, PiiLevel.SENSITIVE])
 @pytest.mark.parametrize("name", HEADER_NAMES)
 @pytest.mark.parametrize(
     "check",
-    [_header_sentry, _header_log_fields, _header_audit, _header_otel_target],
+    [
+        _header_sentry,
+        _header_log_fields,
+        _header_audit,
+        _header_request_context,
+        _header_otel_target,
+    ],
     ids=lambda f: f.__name__.removeprefix("_header_"),
 )
 def test_added_header_names_are_dropped_by_every_sink(
-    name: str, check: Callable[[str], None]
+    name: str, check: Callable[[str, PiiLevel], None], level: PiiLevel
 ) -> None:
-    check(name)
+    set_pii_config(PiiConfig(levels={sink: level.name for sink in ("logs", "otel", "audit")}))
+    check(name, level)
 
 
 def test_added_names_are_listed() -> None:

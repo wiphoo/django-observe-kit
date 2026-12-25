@@ -13,7 +13,7 @@ All notable changes to this project will be documented in this file.
 
 ### Changed
 
-- Credential lists: eight more names are redacted and fifteen more header names are removed in every sink (see Upgrade notes).
+- Credential lists: eight more names are redacted and fifteen more header names are removed (see Upgrade notes).
 
 ### Fixed
 
