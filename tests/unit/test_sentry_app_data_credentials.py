@@ -127,8 +127,8 @@ def test_capture_message_data_is_redacted(kwargs: Dict[str, Any]) -> None:
 
 
 def test_only_listed_names_are_redacted() -> None:
-    kept = {name: f"keep-{name}" for name in ("code", "key", "session", "sig", "client_secret")}
-    empty = {"password": "", "token": None}
+    kept = {name: f"keep-{name}" for name in ("code", "key", "session", "sig")}
+    empty = {"password": "", "token": None, "client_secret": ""}
 
     (sent,) = _capture(lambda s: s.set_extra("data", {**kept, "nothing": empty}))
 

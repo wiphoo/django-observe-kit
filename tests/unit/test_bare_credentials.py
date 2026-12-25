@@ -21,6 +21,7 @@ REDACTED_CASES = [
     ("retry with ?token=s3cr3t now", "retry with ?token=REDACTED now"),
     ("?page=2&token=s3cr3t", "?page=2&token=REDACTED"),
     ("token=s3cr3t&password=s3cr3t", "token=REDACTED&password=REDACTED"),
+    ("client_secret=s3cr3t id_token=s3cr3t", "client_secret=REDACTED id_token=REDACTED"),
     ("PASSWORD=s3cr3t", "PASSWORD=REDACTED"),
     ("auth failed (api_key=s3cr3t), retrying", "auth failed (api_key=REDACTED), retrying"),
     ("got password='s3 cr3t'.", "got password='REDACTED'."),
@@ -35,7 +36,7 @@ REDACTED_CASES = [
 
 UNCHANGED_CASES = [
     # not listed, or only the end of a longer name
-    "client_secret=abc id_token=abc csrf_token=abc x-token=abc cfg.password=abc",
+    "csrf_token=abc x-token=abc cfg.password=abc",
     "tokens=5 max_token=10 token_type=bearer passwordless=true",
     # listed for URL queries only: ordinary data in prose
     "code=404 key=user:1 session=expired sig=abc",
