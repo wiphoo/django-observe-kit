@@ -271,6 +271,9 @@ _UNCHANGED_TEXTS = [
     "'password'",
     "b'password'",
     "password: 'x'",
+    "user_password='x'",
+    "csrf_token='x'",
+    "password=hunter2",
 ]
 
 
@@ -291,6 +294,8 @@ _WHOLE_TEXTS = [
     "{'password': '[Filtered]'}",
     '{"field": "password", "status": "ok"}',
     "['a', 'password', 'b']",
+    "password=\\'x\\'",
+    "Cred(user='bob', password='hunter2')",
     '{"message": "Set \'password\': true", "status": "ok"}',
     "{'password': ['<'], 'status': 'ok'}",
     "[['token', ['<x']], ['status', 'ok']]",
