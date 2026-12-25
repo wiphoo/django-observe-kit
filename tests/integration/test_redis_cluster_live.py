@@ -192,8 +192,10 @@ def test_commands_and_pipelines_leak_free_and_exceptions_unchanged(
     redis_capture.start()
     snap = _snapshot(redis_capture)
     after = ops.run(lambda c: _scenario(c, tag))
-    assert [n for _, n, _ in after] == ["ok", "ok", "ResponseError", "ResponseError"]
     assert after == before  # same classes and messages
+    # the unknown command fails with a redis-py error class that differs between versions
+    assert [n for _, n, _ in after[:3]] == ["ok", "ok", "ResponseError"]
+    assert after[3][1] != "ok"
     redis_capture.assert_clean(*MARKERS)
     delta = _delta(redis_capture, snap)
     assert delta[("PIPELINE", "ok")] == 1
