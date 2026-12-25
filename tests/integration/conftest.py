@@ -42,9 +42,10 @@ Example:
         ...
 """
 
+import logging
 import os
 import time
-from typing import Generator
+from typing import Any, Callable, Generator
 
 import pytest
 import requests
@@ -352,3 +353,190 @@ def hyperdx_url() -> str:
     """
     port = os.getenv("OBSERVE_KIT_INTEGRATION_HYPERDX_PORT", "8080")
     return f"http://localhost:{port}"
+
+
+# =============================================================================
+# Redis (standalone, AUTH, Cluster) fixtures
+# =============================================================================
+
+REDIS_AUTH_PASSWORD = "observe-kit-test-pw"  # the redis-auth service's --requirepass
+REDIS_LOGGER = "observe_kit.redis"
+
+
+def _wait_until(ready: Callable[[], bool], timeout: float) -> bool:
+    deadline = time.monotonic() + timeout
+    while True:
+        try:
+            if ready():
+                return True
+        except Exception:
+            pass
+        if time.monotonic() >= deadline:
+            return False
+        time.sleep(0.5)
+
+
+def _redis_port(env: str, default: str, **kwargs: Any) -> int:
+    import redis
+
+    port = int(os.getenv(env, default))
+    if not _wait_until(lambda: redis.Redis(port=port, **kwargs).ping(), 30):
+        raise RuntimeError(
+            f"Required Docker service Redis is not available on port {port}. "
+            f"Please run 'make integration-up' to start the integration test stack."
+        )
+    return port
+
+
+@pytest.fixture(scope="session")
+def redis_port() -> int:
+    """Port of the standalone Redis service (fails, never skips, when it is down)."""
+    return _redis_port("OBSERVE_KIT_INTEGRATION_REDIS_PORT", "26379")
+
+
+@pytest.fixture(scope="session")
+def redis_auth_port() -> int:
+    """Port of the Redis service that requires REDIS_AUTH_PASSWORD."""
+    return _redis_port(
+        "OBSERVE_KIT_INTEGRATION_REDIS_AUTH_PORT", "26380", password=REDIS_AUTH_PASSWORD
+    )
+
+
+@pytest.fixture(scope="session")
+def redis_cluster_nodes() -> list[tuple[str, int]]:
+    """The three cluster masters, once every node reports a healthy, fully covered cluster."""
+    import redis
+
+    first = int(os.getenv("OBSERVE_KIT_INTEGRATION_REDIS_CLUSTER_PORT", "27001"))
+    nodes = [("127.0.0.1", first + i) for i in range(3)]
+
+    def healthy() -> bool:
+        for host, port in nodes:
+            info = redis.Redis(host=host, port=port).cluster("info")
+            if info["cluster_state"] != "ok" or int(info["cluster_slots_ok"]) != 16384:
+                return False
+        return True
+
+    if not _wait_until(healthy, 60):
+        raise RuntimeError(
+            f"Required Docker service redis-cluster is not healthy on ports {first}-{first + 2}. "
+            f"Please run 'make integration-up' to start the integration test stack."
+        )
+    return nodes
+
+
+class Redirect:
+    """Make a Redis Cluster answer MOVED or ASK for the slot of ``key``.
+
+    ``key`` must not exist yet, so nothing is lost when its slot moves. Call
+    ``restore()`` in a ``finally`` block: it puts the slot back into a stable state.
+    """
+
+    def __init__(self, nodes: list[tuple[str, int]], key: str) -> None:
+        import redis
+        from redis.cluster import key_slot
+
+        self.ports = [port for _, port in nodes]
+        self.admin = {p: redis.Redis(port=p, decode_responses=True) for p in self.ports}
+        self.slot = key_slot(key.encode())
+
+    def _owner(self) -> int:
+        for start, end, primary, *_ in self.admin[self.ports[0]].execute_command("CLUSTER SLOTS"):
+            if start <= self.slot <= end:
+                return int(primary[1])
+        raise AssertionError(f"no owner for slot {self.slot}")
+
+    def _ids(self) -> dict[int, str]:
+        return {p: self.admin[p].execute_command("CLUSTER MYID") for p in self.ports}
+
+    def _target(self, src: int) -> int:
+        return self.ports[(self.ports.index(src) + 1) % len(self.ports)]
+
+    def moved(self) -> None:
+        """Migrate the slot to the next node: clients with a stale map get MOVED."""
+        src = self._owner()
+        dst = self._target(src)
+        ids = self._ids()
+        slot = self.slot
+        self.admin[dst].execute_command("CLUSTER SETSLOT", slot, "IMPORTING", ids[src])
+        self.admin[src].execute_command("CLUSTER SETSLOT", slot, "MIGRATING", ids[dst])
+        keys = self.admin[src].execute_command("CLUSTER GETKEYSINSLOT", slot, 100)
+        if keys:
+            self.admin[src].execute_command("MIGRATE", "127.0.0.1", dst, "", 0, 5000, "KEYS", *keys)
+        for p in (dst, src, *(set(self.ports) - {src, dst})):
+            self.admin[p].execute_command("CLUSTER SETSLOT", slot, "NODE", ids[dst])
+
+    def ask(self) -> None:
+        """Leave the slot half migrated: the owner answers ASK for keys it does not hold."""
+        src = self._owner()
+        dst = self._target(src)
+        ids = self._ids()
+        self.admin[dst].execute_command("CLUSTER SETSLOT", self.slot, "IMPORTING", ids[src])
+        self.admin[src].execute_command("CLUSTER SETSLOT", self.slot, "MIGRATING", ids[dst])
+
+    def restore(self) -> None:
+        for p in self.ports:
+            self.admin[p].execute_command("CLUSTER SETSLOT", self.slot, "STABLE")
+
+
+class RedisCapture:
+    """Record spans, logs and metrics of ``init_redis()`` so a test can search them all."""
+
+    def __init__(self, caplog: pytest.LogCaptureFixture) -> None:
+        from opentelemetry.sdk.trace import TracerProvider
+        from opentelemetry.sdk.trace.export import SimpleSpanProcessor
+        from opentelemetry.sdk.trace.export.in_memory_span_exporter import (
+            InMemorySpanExporter,
+        )
+
+        self.caplog = caplog
+        self.exporter = InMemorySpanExporter()
+        self.provider = TracerProvider()
+        self.provider.add_span_processor(SimpleSpanProcessor(self.exporter))
+        caplog.set_level(logging.DEBUG, logger=REDIS_LOGGER)
+
+    def start(self, **init_kwargs: Any) -> None:
+        from observe_kit.redis_integration import _reset_for_tests, init_redis
+
+        _reset_for_tests()
+        kwargs: dict[str, Any] = {
+            "slow_ms": 0,
+            "key_prefix": True,
+            "tracer_provider": self.provider,
+        }
+        kwargs.update(init_kwargs)
+        init_redis(**kwargs)
+
+    def spans(self) -> tuple[Any, ...]:
+        return tuple(self.exporter.get_finished_spans())
+
+    def records(self) -> list[logging.LogRecord]:
+        return [r for r in self.caplog.records if r.name == REDIS_LOGGER]
+
+    def total(self, command: str, status: str = "ok") -> float:
+        from prometheus_client import REGISTRY
+
+        labels = {"command": command, "status": status}
+        return REGISTRY.get_sample_value("redis_commands_total", labels) or 0.0
+
+    def text(self) -> str:
+        from prometheus_client import generate_latest
+
+        parts = [span.to_json() for span in self.spans()]
+        parts += [repr(vars(record)) for record in self.caplog.records]
+        parts.append(generate_latest().decode())
+        return "\n".join(parts)
+
+    def assert_clean(self, *markers: str) -> None:
+        text = self.text()
+        leaked = [m for m in markers if m in text]
+        # name the marker only: the captured text may hold other secrets
+        assert not leaked, f"leaked into spans, logs or metrics: {leaked}"
+
+
+@pytest.fixture
+def redis_capture(caplog: pytest.LogCaptureFixture) -> Generator[RedisCapture, None, None]:
+    from observe_kit.redis_integration import _reset_for_tests
+
+    yield RedisCapture(caplog)
+    _reset_for_tests()

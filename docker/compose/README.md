@@ -41,6 +41,15 @@ docker/compose/
 - **hyperdx**: Unified observability platform (logs, traces, metrics visualization)
   - Web UI: `http://localhost:8080`
 
+### Redis Services (for `tests/integration/test_redis*_live.py`)
+
+- **redis**: standalone Redis 7, no password. `localhost:26379` (`OBSERVE_KIT_INTEGRATION_REDIS_PORT`)
+- **redis-auth**: standalone Redis 7 with the test password `observe-kit-test-pw`. `localhost:26380` (`OBSERVE_KIT_INTEGRATION_REDIS_AUTH_PORT`)
+- **redis-cluster**: one container running three cluster masters on `localhost:27001-27003` (`OBSERVE_KIT_INTEGRATION_REDIS_CLUSTER_PORT` is the first; `make` derives the last). The container and host port numbers must be the same, because each node announces `127.0.0.1:<port>` to clients; a cluster client would otherwise be sent to a port that is not published. To move it, change the first port in the shell (`OBSERVE_KIT_INTEGRATION_REDIS_CLUSTER_PORT=37001 make integration-up`); with plain `docker compose` also set `OBSERVE_KIT_INTEGRATION_REDIS_CLUSTER_PORT_END` to the first port plus 2.
+
+To start only these three services: `docker compose -f docker/compose/integration.yml up -d --wait redis redis-auth redis-cluster`, then
+`uv run pytest tests/integration/test_redis_live.py tests/integration/test_redis_cluster_live.py -m integration --no-cov`.
+
 ### Utility Services
 
 - **init-clickhouse**: One-time script that creates the OpenTelemetry tables
