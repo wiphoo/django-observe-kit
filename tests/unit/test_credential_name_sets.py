@@ -362,11 +362,13 @@ def test_operator_rules_win_for_added_credential_names(
     with observe_kit_settings(config_):
         stored, fields, extra, data, target = _credential_outputs(name, level, config_)
 
-    # The SDK's own scrubber filters its default names in request data before the
-    # operator rules run, so for those names that field is not compared.
-    if name in DEFAULT_DENYLIST:
-        data = expected[level.name]
-    assert [stored, fields, extra, data] == [expected[level.name]] * 4
+    # The SDK's own scrubber filters its default names in request data first, so the
+    # rule then sees the text ``[Filtered]``: a mask gives ``[F***``, a hash its digest.
+    want = expected[level.name]
+    assert [stored, fields, extra] == [want] * 3
+    assert data in (
+        {"[Filtered]", "[F***", _hashed("[Filtered]"), want} if name in DEFAULT_DENYLIST else {want}
+    )
     assert target == f"/ok?{name}=REDACTED&page=2"
 
 
