@@ -2956,7 +2956,7 @@ def test_scrubs_encoded_rootless_fragments_in_free_text() -> None:
     assert "#[Filtered]" in msg
 
 
-_POSITIONAL = [["authorization", "GET"], ["z", "1"]]
+_POSITIONAL = [["method", "GET"], ["z", "1"]]
 
 
 def test_positional_pairs_under_a_free_key_are_preserved() -> None:
@@ -2975,6 +2975,11 @@ def test_positional_pairs_under_a_free_key_are_preserved() -> None:
     assert out["user"]["matrix"] == _POSITIONAL
     frames = out["exception"]["values"][0]["stacktrace"]["frames"]
     assert frames[0]["vars"]["matrix"] == _POSITIONAL
+
+
+def test_positional_item_after_a_credential_name_is_redacted() -> None:
+    out = _scrub({"extra": {"matrix": [["authorization", "GET"], ["z", "1"]]}}, "BASIC")
+    assert out["extra"]["matrix"] == [["authorization", "[Filtered]"], ["z", "1"]]
 
 
 def test_pair_lists_in_databag_slots_still_scrub_by_key() -> None:

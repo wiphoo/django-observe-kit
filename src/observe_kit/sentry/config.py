@@ -49,6 +49,7 @@ from sentry_sdk.integrations.logging import ignore_logger
 from ..conf import (
     BODY_REDACTED,
     BODY_SECRET_KEYS,
+    DROP_HEADERS,
     PII_SINK_SENTRY,
     QUERY_REDACTED,
     QUERY_SECRET_KEYS,
@@ -995,6 +996,35 @@ def _redact_text_secrets(text: str) -> str:
     return "".join(out) + text[pos:] if out else text
 
 
+_ATTACHED_SECRET_NAMES: FrozenSet[str] = BODY_SECRET_KEYS | frozenset(DROP_HEADERS)
+
+
+def _names_a_credential(item: Any) -> bool:
+    if isinstance(item, str):
+        if len(item) > 64:
+            return False
+        text = item.lower()
+        return (
+            text in _ATTACHED_SECRET_NAMES
+            or ("'" in text or '"' in text)
+            and _secret_name(text) in _ATTACHED_SECRET_NAMES
+        )
+    return (
+        isinstance(item, (bytes, bytearray))
+        and len(item) <= 64
+        and _secret_name(item) in _ATTACHED_SECRET_NAMES
+    )
+
+
+def _redact_following_values(source: List[Any], out: List[Any]) -> None:
+    """Replace ``out[i + 1]`` where ``source[i]`` is a credential name (decided on ``source``)."""
+    for i in range(len(source) - 1):
+        following = source[i + 1]
+        empty = following is None or (isinstance(following, str) and str.__eq__(following, ""))
+        if not empty and _names_a_credential(source[i]):
+            out[i + 1] = _REDACTED
+
+
 def _redact_body_secrets(node: Any, opts: _PiiOpts, databag: bool = False) -> Any:
     """Redact unambiguous credential fields of a parsed structure (returns a copy).
 
@@ -1009,7 +1039,7 @@ def _redact_body_secrets(node: Any, opts: _PiiOpts, databag: bool = False) -> An
             key = _decode_bytes_leaf(key)
         if deferred and _check_field_rule(str(key).lower(), opts) is not None:
             return value
-        if value not in ("", None) and _is_secret_key((key,), BODY_SECRET_KEYS):
+        if value not in ("", None) and _is_secret_key((key,), _ATTACHED_SECRET_NAMES):
             return _REDACTED
         return _redact_body_secrets(value, opts, databag or _is_slot(key))
 
@@ -1026,8 +1056,11 @@ def _redact_body_secrets(node: Any, opts: _PiiOpts, databag: bool = False) -> An
     if isinstance(node, dict):
         return {k: _entry(k, v) for k, v in node.items()}
     if isinstance(node, (list, tuple, set, frozenset)):
-        deferred = bool(databag and _pair_shape(list(node), True))
-        return [_item(item, deferred) for item in node]
+        items = list(node)
+        deferred = bool(databag and _pair_shape(items, True))
+        out = [_item(item, deferred) for item in items]
+        _redact_following_values(items, out)
+        return out
     if isinstance(node, str):
         return _redact_text_secrets(node)
     return node
