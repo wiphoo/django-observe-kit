@@ -25,8 +25,9 @@ _NAMES = _alternation(BODY_SECRET_KEYS | DROP_HEADERS)
 # Header names the ``name=value`` pass does not own.
 _HEADER_NAMES = _alternation(DROP_HEADERS - BODY_SECRET_KEYS)
 _ANY_NAME_RE = re.compile(_NAMES, re.IGNORECASE)
-# A quote mark, possibly backslash-escaped (JSON inside JSON).
-_QUOTE = r"""\\*["']"""
+# A quote mark, possibly backslash-escaped (JSON inside JSON). The run is bounded: an
+# unbounded one is retried at every position of a long run of backslashes.
+_QUOTE = r"""\\{0,4}["']"""
 # A listed name, the punctuation that makes it an assignment, and the blanks after it.
 # Blanks are spaces and tabs only, so a value is never read from the next line. The name
 # must not follow a word character, ``.`` or ``-``: ``user_password`` is another name.
@@ -36,42 +37,86 @@ _NAME_RE = re.compile(
     rf"""(?P<quote>{_QUOTE})(?P<quoted>{_NAMES})(?P=quote)[ \t]*(?:=>|[:=](?!=))"""
     # name: v   name => v   name = v   name= v   (never ``name == v``)
     rf"""|(?P<plain>{_NAMES})(?:[ \t]*(?::|=>)|[ \t]+=(?!=)|[ \t]*=[ \t]+(?!=))"""
-    # --name=v   --name v
-    rf"""|-{{1,2}}(?P<flag>{_NAMES})(?:=|[ \t]+)"""
+    # --name=v   --name = v   --name => v   --name v
+    rf"""|-{{1,2}}(?P<flag>{_NAMES})(?:[ \t]*(?:=>|=(?!=))|[ \t]+)"""
     # x-api-key=v, but not as a URL query pair
     rf"""|(?<![?&])(?P<header>{_HEADER_NAMES})=(?!=)"""
     rf""")[ \t]*""",
     re.IGNORECASE,
 )
-_STOP = r"""\s"'<>\\"""
+# A bare value ends at a blank, a quote, ``<`` or ``>``, or at a backslash that is
+# followed by a quote.
+_BARE_CHAR = r"""(?:[^\s"'<>\\]|\\(?!["']))"""
 _VALUE_RE = re.compile(
     # inside backslash-escaped quotes: up to the next quote or backslash
-    rf"""(?P<escaped>\\+["'])(?P<escaped_value>[^"'\\\n]*)"""
+    rf"""(?P<escaped>\\{{1,4}}["'])(?P<escaped_value>[^"'\\\n]*)"""
     # quoted: up to the closing quote, honouring escapes; an unclosed one ends the line
     rf"""|(?P<q>["'])(?P<quoted_value>(?:(?!(?P=q))[^\\\n]|\\.)*)(?P=q)?"""
-    # unquoted, after an optional authorization scheme word; a container is skipped
-    rf"""|(?:(?:bearer|basic|digest|negotiate|token|apikey)[ \t]+)?"""
-    rf"""(?P<bare>[^{_STOP}{{\[(][^{_STOP}]*)""",
+    rf"""|(?P<bare>{_BARE_CHAR}+)""",
     re.IGNORECASE,
 )
-_COOKIE_RE = re.compile(r"""[^\n"'\\]+""")
+# A value may sit inside a few opening brackets: ``(abc)``, ``["abc"]``.
+_OPENERS_RE = re.compile(r"""[\[({]{0,8}""")
+# The authorization header names: a scheme word may come before the credentials.
+_AUTHORIZATION = frozenset({"authorization", "proxy-authorization", "x-authorization"})
+_SCHEME_RE = re.compile(r"""(?:bearer|basic|negotiate|token|apikey)[ \t]+""", re.IGNORECASE)
+_DIGEST_RE = re.compile(r"""digest[ \t]+""", re.IGNORECASE)
+_DIGEST_PARAM_RE = re.compile(
+    r"""(?P<key>[a-z]+)[ \t]*=[ \t]*(?:"(?P<quoted>[^"\n]*)"|(?P<bare>[^\s,"]+))[ \t]*,?[ \t]*""",
+    re.IGNORECASE,
+)
+_DIGEST_SECRETS = frozenset({"username", "response", "cnonce"})
+_COOKIE_RE = re.compile(r"""[^\n]+""")
 
 
-def _value_span(text: str, pos: int, name: str) -> tuple[int, int] | None:
-    """Where the value that starts at ``pos`` is, or None when there is none."""
-    if name in _COOKIES and not text.startswith(('"', "'", "\\"), pos):
-        # A cookie value holds ``;`` and ``=``: it runs to the end of the line.
-        cookie = _COOKIE_RE.match(text, pos)
-        return cookie.span() if cookie else None
-    match = _VALUE_RE.match(text, pos)
+def _is_placeholder(word: str) -> bool:
+    # ``{token}`` is a format placeholder; an opening brace that is never closed is not.
+    return bool(NOT_A_SECRET_RE.fullmatch(word)) and not (
+        word.startswith("{") and not word.endswith("}")
+    )
+
+
+def _bare_span(text: str, pos: int) -> tuple[int, int]:
+    """The span of the value that starts at ``pos`` (empty when there is none)."""
+    opened = _OPENERS_RE.match(text, pos)
+    start = opened.end() if opened else pos
+    match = _VALUE_RE.match(text, start)
     if match is None:
-        return None
+        return pos, pos
     if match["escaped"]:
         return match.span("escaped_value")
     if match["q"]:
         return match.span("quoted_value")
-    start, end = match.span("bare")
-    return start, start + len(text[start:end].rstrip(TRAILING))
+    begin, end = match.span("bare")
+    word = text[pos:end]
+    stripped = word.rstrip(TRAILING)
+    # A placeholder, whole or without the punctuation after it.
+    if _is_placeholder(word) or _is_placeholder(stripped):
+        return end, end
+    return begin, begin + len(text[begin:end].rstrip(TRAILING))
+
+
+def _value_spans(text: str, pos: int, name: str) -> list[tuple[int, int]]:
+    """Where the values that follow the name at ``pos`` are."""
+    if name in _COOKIES and not text.startswith(('"', "'", "\\"), pos):
+        # A cookie value holds ``;`` and ``=``: it runs to the end of the line.
+        cookie = _COOKIE_RE.match(text, pos)
+        return [cookie.span()] if cookie else []
+    if name in _AUTHORIZATION:
+        digest = _DIGEST_RE.match(text, pos)
+        if digest:
+            spans: list[tuple[int, int]] = []
+            cursor = digest.end()
+            while (param := _DIGEST_PARAM_RE.match(text, cursor)) is not None:
+                if param["key"].lower() in _DIGEST_SECRETS:
+                    spans.append(param.span("quoted" if param["quoted"] is not None else "bare"))
+                cursor = param.end()
+            if spans:
+                return spans
+        scheme = _SCHEME_RE.match(text, pos)
+        if scheme and _bare_span(text, scheme.end()) != (scheme.end(), scheme.end()):
+            pos = scheme.end()
+    return [_bare_span(text, pos)]
 
 
 def redact_credential_forms(text: str) -> str:
@@ -88,17 +133,13 @@ def redact_credential_forms(text: str) -> str:
     copied = scanned = 0
     while (match := _NAME_RE.search(text, scanned)) is not None:
         name = (match["quoted"] or match["plain"] or match["flag"] or match["header"]).lower()
-        span = _value_span(text, match.end(), name)
-        if span is None:
-            scanned = match.end()
-            continue
-        start, end = span
-        value = text[start:end]
-        scanned = max(end, match.end())
-        if not value.strip() or NOT_A_SECRET_RE.fullmatch(value):
-            continue
-        parts += (text[copied:start], QUERY_REDACTED)
-        copied = scanned = end
+        scanned = match.end()
+        for start, end in _value_spans(text, match.end(), name):
+            scanned = max(scanned, end)
+            value = text[start:end]
+            if value.strip() and not NOT_A_SECRET_RE.fullmatch(value):
+                parts += (text[copied:start], QUERY_REDACTED)
+                copied = end
     if not parts:
         return text
     parts.append(text[copied:])
