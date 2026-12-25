@@ -43,7 +43,7 @@ From `observe_kit/conf.py`:
 
 | Set | Members | Action at applicable level |
 |---|---|---|
-| `DROP_HEADERS` | `authorization`, `cookie`, `set-cookie`, `x-api-key`, `x-access-token`, `proxy-authorization`, `x-authorization`, `x-auth-token`, `x-token`, `x-api-token`, `x-vault-token`, `x-secret`, `x-csrftoken`, `x-csrf-token`, `x-xsrf-token`, `x-hub-signature`, `x-hub-signature-256`, `stripe-signature`, `x-slack-signature`, `api-key` | Removed from the mapping at `BASIC` and `SENSITIVE`. |
+| `DROP_HEADERS` | `authorization`, `cookie`, `set-cookie`, `x-api-key`, `x-access-token`, `proxy-authorization`, `x-authorization`, `x-auth-token`, `x-token`, `x-api-token`, `x-vault-token`, `x-secret`, `x-csrftoken`, `x-csrf-token`, `x-xsrf-token`, `x-hub-signature`, `x-hub-signature-256`, `stripe-signature`, `x-slack-signature`, `api-key`, `x-gitlab-token`, `x-telegram-bot-api-secret-token` | Removed from the mapping at `BASIC` and `SENSITIVE`. |
 | `MASK_FIELDS` | `email`, `phone` | Replaced with a masked value at `BASIC` and `SENSITIVE`. |
 | `HASH_FIELDS` | `user-agent`, `ip` | Replaced with `sha256(salt + value)` at `SENSITIVE` only. |
 
@@ -76,7 +76,7 @@ For a key/value pair where the key falls into a built-in set:
 
 ## Credential redaction (`otel`, `sentry` and `audit` sinks)
 
-At any level above `NONE`, the `otel` and `sentry` sinks redact the values of credential-style **query keys** by default (`observe_kit.conf.QUERY_SECRET_KEYS`, matched case-insensitively): `token`, `password`, `passwd`, `secret`, `api_key`, `apikey`, `access_token`, `refresh_token`, `signature`, `sig`, `code`, `session`, `key`, `x-amz-signature`, `x-amz-credential`, `x-amz-security-token`, `awsaccesskeyid`, `x-goog-signature`, `password1`, `password2`, `old_password`, `new_password1`, `new_password2`, `csrfmiddlewaretoken`, `client_secret`, `id_token`. The key is kept and the value becomes `REDACTED`.
+At any level above `NONE`, the `otel` and `sentry` sinks redact the values of credential-style **query keys** by default (`observe_kit.conf.QUERY_SECRET_KEYS`, matched case-insensitively): `token`, `password`, `passwd`, `secret`, `api_key`, `apikey`, `access_token`, `refresh_token`, `signature`, `sig`, `code`, `session`, `key`, `x-amz-signature`, `x-amz-credential`, `x-amz-security-token`, `awsaccesskeyid`, `x-goog-signature`, `password1`, `password2`, `old_password`, `new_password1`, `new_password2`, `csrfmiddlewaretoken`, `client_secret`, `id_token`, `user_password`, `db_password`, `email_host_password`, `secret_key`, `private_key`, `auth_token`, `aws_secret_access_key`, `aws_session_token`, `passphrase`, `jwt`. The key is kept and the value becomes `REDACTED`.
 
 - **`otel`** applies this to the server span `http.target` attribute, and to URLs and paths with a query in the other [span text](#span-sanitization-otel-sink) Observe Kit writes.
 - **`sentry`** applies this wherever the event carries a query: `request.url`, `query_string` (string, dict, pair list), `QUERY_STRING` and URI entries in `request.env`, URL-valued headers (`Referer`, ...), spans, the transaction name, breadcrumbs, URLs in messages and exception values, URL-encoded form bodies, and percent-encoded or nested redirect URLs. URL fragments that look like a query (`#access_token=...`, including `http.fragment` / `url.fragment` data) are redacted wholesale.
@@ -185,7 +185,7 @@ At any Sentry level above `NONE`, in what you attach with `set_extra`, `set_cont
 
 **Still sent as is** (tested through `init_sentry()` at `BASIC` and `SENSITIVE`):
 
-- other names, such as `user_password` or `csrftoken`, and `code`, `key`, `session` and `sig`;
+- other names, such as `my_password` or `csrftoken`, and `code`, `key`, `session` and `sig`;
 - a secret inside a string that does not name a listed credential as a key, such as `password=hunter2`, with no quote after `=` (messages and the other places the [free-text rule](#credential-redaction-otel-sentry-and-audit-sinks) covers get its limited `password=...` redaction) or the text the SDK makes of an object that you attach before `before_send`, when that text has no listed name (an object your hook adds is [filtered](#what-your-before_send-hook-may-add));
 - the fields of a namedtuple: the SDK sends it as a list, without field names.
 
@@ -275,7 +275,7 @@ Scrubbing works on field names and recognisable patterns. Treat it as a safety n
 ### Tracing
 
 - **Tokens in path segments**, such as `/reset/<token>/`, are exported as is. They are not only on spans: they also appear in the `request_complete` and `django.request` logs and, in Sentry, in `request.url`, the `http.path` tag and, for a URL that matches no route, the transaction name (for a matched route the transaction name is the route pattern).
-- **Free text** only has [`token=...` forms of some listed names](#credential-redaction-otel-sentry-and-audit-sinks) redacted. `token: ...`, `token = ...`, JSON or dict text, `code=`, `key=`, `session=` and `sig=`, and names after another character (`--password=`, `x-token=`, `config.password=`) are kept. An unquoted value that contains a space, `&`, a quote, `<` or `>` is only redacted up to it. Other free-text secrets and personal data (names, phone numbers, bare tokens) and unlisted names such as `user_password` are not redacted.
+- **Free text** only has [`token=...` forms of some listed names](#credential-redaction-otel-sentry-and-audit-sinks) redacted. `token: ...`, `token = ...`, JSON or dict text, `code=`, `key=`, `session=` and `sig=`, and names after another character (`--password=`, `x-token=`, `config.password=`) are kept. An unquoted value that contains a space, `&`, a quote, `<` or `>` is only redacted up to it. Other free-text secrets and personal data (names, phone numbers, bare tokens) and unlisted names such as `my_password` are not redacted.
 - **Source lines in stack traces.** `exception.stacktrace` includes lines of source code, so a secret written there as a literal is exported unless it matches a pattern that is redacted.
 - **Your own telemetry** is not sanitized: spans, attributes and events your code creates, including those you add to the current request span. When an exception leaves one of your own child spans, the OpenTelemetry SDK records it there **unsanitized** by default. Observe Kit does not sanitize spans from other instrumentation either, except the query spans from [`init_postgres()`](postgres.md#what-is-hidden), which always have SQL literals replaced by `?`, no query parameters and no exception message, whatever `PII_LEVELS["otel"]` is.
 - **Over-masking:** `logo@2x.png` is masked like an email, and a percent-encoded value that also has an `@` (such as the path `/@user/a%20b`) can become `[Filtered]`.
@@ -285,7 +285,7 @@ Scrubbing works on field names and recognisable patterns. Treat it as a safety n
 ### Sentry
 
 - **Source code lines** around each stack frame are sent, so a secret written as a literal in source can reach Sentry.
-- **Stack-frame local variables** are not sent by default (`init_sentry(include_local_variables=False)`; the `OBSERVE_KIT["SENTRY_DSN"]` auto-initialisation has no setting to turn them on). To send them, call `init_sentry(..., include_local_variables=True)` yourself, and leave the DSN out of `OBSERVE_KIT` and the `SENTRY_DSN` environment variable. The usual scrubbing then applies but **misses a lot**: for example names, a phone number in a variable not named `phone`, `user_password`, and a secret inside a string that names no listed credential as a key are sent as is. `password` / `token` keys in a dict local are redacted by [credential name](#data-you-attach-to-sentry-yourself).
+- **Stack-frame local variables** are not sent by default (`init_sentry(include_local_variables=False)`; the `OBSERVE_KIT["SENTRY_DSN"]` auto-initialisation has no setting to turn them on). To send them, call `init_sentry(..., include_local_variables=True)` yourself, and leave the DSN out of `OBSERVE_KIT` and the `SENTRY_DSN` environment variable. The usual scrubbing then applies but **misses a lot**: for example names, a phone number in a variable not named `phone`, `my_password`, and a secret inside a string that names no listed credential as a key are sent as is. `password` / `token` keys in a dict local are redacted by [credential name](#data-you-attach-to-sentry-yourself).
 - **Log data** is cleaned with the log record rules and has their gaps, plus those listed under [log data in Sentry](#log-data-in-sentry): `str()` and `repr()`, top-level `bytes` keys, data not built from a log record, your own `sentry_sdk.init()`, and SDK debug output.
 - **Credential names in data you attach** are redacted by [exact listed name only](#data-you-attach-to-sentry-yourself): other names and namedtuple fields are sent as is, and a secret inside a string that names no listed credential as a key can be too.
 - **`csrftoken` and `sessionid`** are not on the credential list, so a cookie value nested inside data you attach or log is not redacted. `csrfmiddlewaretoken` is on the list, so it is redacted wherever the list applies; the other limits on this page apply to it as to `password`, such as a form-encoded string you attach.
@@ -295,7 +295,7 @@ Scrubbing works on field names and recognisable patterns. Treat it as a safety n
 - **Attachments** (for example `scope.add_attachment(...)`) are sent as given.
 - **Bare credentials in free text** have the [gaps listed under tracing](#tracing).
 - **Phone numbers in free text** are not redacted, including `phone=0812345678` written in prose. Email addresses in free text are masked.
-- **Credential names not on the list.** Names are matched exactly against the [list above](#credential-redaction-otel-sentry-and-audit-sinks), so `user_password`, `csrftoken`, and bracketed names such as `token[]` or `user[password]` keep their values in URLs, query strings and request bodies. (A nested body such as `{"user": {"password": "..."}}` is redacted.) Adding the exact name to `EXTRA_DROP_HEADERS` removes it from URL queries and parsed request bodies; it does not help in free text.
+- **Credential names not on the list.** Names are matched exactly against the [list above](#credential-redaction-otel-sentry-and-audit-sinks), so `my_password`, `csrftoken`, and bracketed names such as `token[]` or `user[password]` keep their values in URLs, query strings and request bodies. (A nested body such as `{"user": {"password": "..."}}` is redacted.) Adding the exact name to `EXTRA_DROP_HEADERS` removes it from URL queries and parsed request bodies; it does not help in free text.
 - **`;`-separated query pairs** (`?a=1;token=...`) are not split by the URL scrubbing, so a later `code=`, `key=`, `session=` or `sig=` is not redacted. The [free-text rule](#credential-redaction-otel-sentry-and-audit-sinks) usually catches the other listed names where it applies.
 - **A URL query with raw delimiters** can be redacted only partly. A value such as `x#y` in `?a=1&token=x#y`, or in some positions one with `;`, `,`, `|`, `)`, `]` or `}`, can be redacted only up to that character. After such a character earlier in the query, or when the value is a raw URL, a later `&token=...` can be left as it is. Percent-encode query values.
 
@@ -305,8 +305,8 @@ Log sanitization is the narrowest safety net here. **Do not log secrets, persona
 
 **Not cleaned**
 
-- **Free text**, apart from emails, URLs and [`token=...` text](#credential-redaction-otel-sentry-and-audit-sinks) (which has the [gaps listed under tracing](#tracing)): `password: hunter2` or `user_password=...` in a sentence, bare tokens, phone numbers and names. This covers positional arguments (`logger.info("password %s", value)`), the `str()` of any object, a dict inside an exception message, and the arguments of an exception object, as in `logger.info("%s", ValueError({"password": ...}))` or the same exception in `extra`.
-- **Names that are not listed:** `user_password`, `csrftoken`, `sessionid` or `user[password]` keep their values, also when nested, as do `code`, `key`, `session` and `sig` outside URL queries and `QUERY_STRING`. Names and addresses under any other key are not recognised.
+- **Free text**, apart from emails, URLs and [`token=...` text](#credential-redaction-otel-sentry-and-audit-sinks) (which has the [gaps listed under tracing](#tracing)): `password: hunter2` or `my_password=...` in a sentence, bare tokens, phone numbers and names. This covers positional arguments (`logger.info("password %s", value)`), the `str()` of any object, a dict inside an exception message, and the arguments of an exception object, as in `logger.info("%s", ValueError({"password": ...}))` or the same exception in `extra`.
+- **Names that are not listed:** `my_password`, `csrftoken`, `sessionid` or `user[password]` keep their values, also when nested, as do `code`, `key`, `session` and `sig` outside URL queries and `QUERY_STRING`. Names and addresses under any other key are not recognised.
 - **Mixed collections:** a list or set that mixes `[key, value]` pairs with other items is not read as pairs. In data attached to a Sentry event, the item after a listed name is redacted in any list or tuple (see [Data you attach to Sentry yourself](#data-you-attach-to-sentry-yourself)).
 - **Pair lists under other keys:** a list of `[key, value]` pairs is [read as name/value data only under `form`, `headers`, `query_string`, `cookies` or `data`](#body-sanitization). Under any other key (`extra["pairs"]`, a log `extra` field, an `audit()` payload) it is positional, so `[["password", "hunter2"]]` is kept as it is. Send such data as a dict, or under one of those keys. In data attached to a Sentry event the item after a listed name is redacted there too.
 - **A cookie dict** under another name, or passed as the message or an argument (`request.COOKIES`), keeps `sessionid`.
@@ -333,7 +333,7 @@ Log sanitization is the narrowest safety net here. **Do not log secrets, persona
 
 `audit()` [redacts only the listed names](#credential-redaction-otel-sentry-and-audit-sinks). With default settings these are **still stored as given**:
 
-- credentials under other names, such as `user_password`, `csrftoken`, `sessionid`, `user[password]` or `x_password`;
+- credentials under other names, such as `my_password`, `csrftoken`, `sessionid`, `user[password]` or `x_password`;
 - values under `code`, `key`, `session` and `sig`;
 - credentials inside a string value: free text, URLs with `?token=...` or `user:password@` (also in header values such as `Referer`), or serialized JSON;
 - `action`, `object_id`, and the `user_agent` column;
