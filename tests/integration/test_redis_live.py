@@ -13,6 +13,8 @@ import pytest
 import redis
 import redis.asyncio
 
+from tests.integration.conftest import REDIS_AUTH_PASSWORD
+
 pytestmark = pytest.mark.integration
 
 ARG = "secret" + "-arg"
@@ -266,3 +268,45 @@ def test_pubsub_round_trip_still_delivers(redis_port, redis_capture):
     pubsub.close()
     assert message is not None and message["data"] == VALUE.encode()
     assert redis_capture.total("PUBLISH") == publish + 1
+
+
+WRONG_PASSWORD = "wrongpw" + "-333"
+
+
+def test_wrong_and_missing_password_record_type_only(redis_auth_port, redis_capture):
+    redis_capture.start()
+    for password in (WRONG_PASSWORD, None):
+        client = redis.Redis(port=redis_auth_port, password=password, socket_connect_timeout=2)
+        with pytest.raises(redis.AuthenticationError):
+            client.get(f"k:{KEY}")
+    redis_capture.assert_clean(WRONG_PASSWORD, KEY, REDIS_AUTH_PASSWORD)
+    spans = redis_capture.spans()
+    assert spans
+    assert all(s.attributes["error.type"] == "AuthenticationError" for s in spans)
+
+
+def test_async_wrong_password_records_type_only(redis_auth_port, redis_capture):
+    async def run() -> None:
+        client = redis.asyncio.Redis(
+            port=redis_auth_port, password=WRONG_PASSWORD, socket_connect_timeout=2
+        )
+        try:
+            with pytest.raises(redis.AuthenticationError):
+                await client.get(f"k:{KEY}")
+        finally:
+            await client.aclose()
+
+    redis_capture.start()
+    asyncio.run(run())
+    redis_capture.assert_clean(WRONG_PASSWORD, KEY, REDIS_AUTH_PASSWORD)
+    assert redis_capture.spans()
+
+
+def test_right_password_works_and_auth_never_gets_a_prefix(redis_auth_port, redis_capture):
+    redis_capture.start()
+    client = redis.Redis(port=redis_auth_port, password=REDIS_AUTH_PASSWORD)
+    assert client.set("auth:k", "v") and client.get("auth:k") == b"v"
+    redis_capture.assert_clean(REDIS_AUTH_PASSWORD)
+    for span in redis_capture.spans():
+        if span.name in {"AUTH", "HELLO"}:
+            assert "redis.key_prefix" not in span.attributes
