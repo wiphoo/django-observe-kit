@@ -1,9 +1,142 @@
-"""``init_redis()`` against real Redis servers (see docker/compose/integration.yml)."""
+"""``init_redis()`` against real Redis servers (see docker/compose/integration.yml).
+
+Every test searches the recorded spans, logs and metrics for secret markers, and every
+test that can also checks that the caller sees the same exception as without
+``init_redis()``. Markers are built at run time so they are not in source context.
+"""
+
+import asyncio
+import socket
+from typing import Any
 
 import pytest
 import redis
+import redis.asyncio
 
 pytestmark = pytest.mark.integration
+
+ARG = "secret" + "-arg"
+KEY = "secret" + "-key"
+VALUE = "secret" + "val"
+DOWN = "secret" + "-444"
+QUEUE = "secret" + "-q"
+MARKERS = (ARG, KEY, VALUE, DOWN, QUEUE)
+
+
+def _closed_port() -> int:
+    with socket.socket() as sock:
+        sock.bind(("127.0.0.1", 0))
+        return int(sock.getsockname()[1])
+
+
+def _outcome(step: str, call: Any) -> tuple[str, str, str]:
+    try:
+        call()
+    except Exception as exc:
+        return step, type(exc).__name__, str(exc)
+    return step, "ok", ""
+
+
+async def _aoutcome(step: str, call: Any) -> tuple[str, str, str]:
+    try:
+        await call()
+    except Exception as exc:
+        return step, type(exc).__name__, str(exc)
+    return step, "ok", ""
+
+
+def _scenario(client: redis.Redis, port: int, closed_port: int) -> list[tuple[str, str, str]]:
+    """Run the same steps with or without ``init_redis()``; return what the caller saw."""
+    other = redis.Redis(port=port)
+    key = f"scn:{KEY}"
+    client.delete(f"{key}:list", f"{key}:watched")
+    out = [_outcome("unknown command", lambda: client.execute_command("NOSUCHCMD", f"{ARG}-111"))]
+
+    def wrong_type() -> None:
+        client.lpush(f"{key}:list", VALUE)
+        client.get(f"{key}:list")
+
+    out.append(_outcome("wrong type", wrong_type))
+
+    def failing_pipeline() -> None:
+        pipe = client.pipeline()
+        pipe.set(f"{key}:p", VALUE)
+        pipe.execute_command("NOSUCHCMD", f"{ARG}-777")
+        pipe.execute()
+
+    out.append(_outcome("pipeline error", failing_pipeline))
+    down = redis.Redis(port=closed_port, socket_connect_timeout=1)
+    out.append(_outcome("connection refused", lambda: down.get(f"k:{DOWN}")))
+
+    def plain() -> None:
+        client.set(f"{key}:n", VALUE)
+        client.get(f"{key}:n")
+        client.incr(f"{key}:count")
+
+    out.append(_outcome("plain commands", plain))
+    out.append(_outcome("blocking pop", lambda: client.blpop(f"q:{QUEUE}", timeout=1)))
+
+    def watch_error() -> None:
+        with client.pipeline() as pipe:
+            pipe.watch(f"{key}:watched")
+            other.set(f"{key}:watched", VALUE)
+            pipe.multi()
+            pipe.set(f"{key}:watched", "x")
+            pipe.execute()
+
+    out.append(_outcome("watch error", watch_error))
+    return out
+
+
+async def _ascenario(port: int, closed_port: int) -> list[tuple[str, str, str]]:
+    client = redis.asyncio.Redis(port=port)
+    other = redis.asyncio.Redis(port=port)
+    down = redis.asyncio.Redis(port=closed_port, socket_connect_timeout=1)
+    key = f"ascn:{KEY}"
+    try:
+        await client.delete(f"{key}:list", f"{key}:watched")
+        out = [
+            await _aoutcome(
+                "unknown command", lambda: client.execute_command("NOSUCHCMD", f"{ARG}-111")
+            )
+        ]
+
+        async def wrong_type() -> None:
+            await client.lpush(f"{key}:list", VALUE)
+            await client.get(f"{key}:list")
+
+        out.append(await _aoutcome("wrong type", wrong_type))
+
+        async def failing_pipeline() -> None:
+            async with client.pipeline() as pipe:
+                pipe.set(f"{key}:p", VALUE)
+                pipe.execute_command("NOSUCHCMD", f"{ARG}-777")
+                await pipe.execute()
+
+        out.append(await _aoutcome("pipeline error", failing_pipeline))
+        out.append(await _aoutcome("connection refused", lambda: down.get(f"k:{DOWN}")))
+
+        async def plain() -> None:
+            await client.set(f"{key}:n", VALUE)
+            await client.get(f"{key}:n")
+            await client.incr(f"{key}:count")
+
+        out.append(await _aoutcome("plain commands", plain))
+        out.append(await _aoutcome("blocking pop", lambda: client.blpop(f"q:{QUEUE}", timeout=1)))
+
+        async def watch_error() -> None:
+            async with client.pipeline() as pipe:
+                await pipe.watch(f"{key}:watched")
+                await other.set(f"{key}:watched", VALUE)
+                pipe.multi()
+                pipe.set(f"{key}:watched", "x")
+                await pipe.execute()
+
+        out.append(await _aoutcome("watch error", watch_error))
+        return out
+    finally:
+        for c in (client, other, down):
+            await c.aclose()
 
 
 def test_redis_service_is_counted(redis_port, redis_capture):
@@ -13,3 +146,123 @@ def test_redis_service_is_counted(redis_port, redis_capture):
     assert client.get("smoke:key") == b"smoke-value"
     assert redis_capture.total("SET") >= 1
     assert [s.name for s in redis_capture.spans()][:2] == ["SET", "GET"]
+
+
+def test_sync_scenario_unchanged_and_leak_free(redis_port, redis_capture):
+    closed = _closed_port()
+    before = _scenario(redis.Redis(port=redis_port), redis_port, closed)  # no init_redis yet
+    redis_capture.start()
+    errors = redis_capture.total("NOSUCHCMD", "error")
+    pipelines = redis_capture.total("PIPELINE", "error")
+    after = _scenario(redis.Redis(port=redis_port), redis_port, closed)
+    assert after == before  # same classes AND messages
+    assert {step: name for step, name, _ in after} == {
+        "unknown command": "ResponseError",
+        "wrong type": "ResponseError",
+        "pipeline error": "ResponseError",
+        "connection refused": "ConnectionError",
+        "plain commands": "ok",
+        "blocking pop": "ok",
+        "watch error": "WatchError",
+    }
+    assert ARG in dict((s, m) for s, _, m in after)["pipeline error"]  # the server did echo it
+    redis_capture.assert_clean(*MARKERS)
+    assert redis_capture.total("NOSUCHCMD", "error") == errors + 1
+    assert redis_capture.total("PIPELINE", "error") == pipelines + 1
+
+
+def test_async_scenario_unchanged_and_leak_free(redis_port, redis_capture):
+    closed = _closed_port()
+    before = asyncio.run(_ascenario(redis_port, closed))
+    redis_capture.start()
+    errors = redis_capture.total("NOSUCHCMD", "error")
+    pipelines = redis_capture.total("PIPELINE", "error")
+    after = asyncio.run(_ascenario(redis_port, closed))
+    assert after == before
+    assert [name for _, name, _ in after] == [
+        "ResponseError",
+        "ResponseError",
+        "ResponseError",
+        "ConnectionError",
+        "ok",
+        "ok",
+        "WatchError",
+    ]
+    redis_capture.assert_clean(*MARKERS)
+    assert redis_capture.total("NOSUCHCMD", "error") == errors + 1
+    assert redis_capture.total("PIPELINE", "error") == pipelines + 1
+
+
+def test_failure_spans_carry_type_only(redis_port, redis_capture):
+    redis_capture.start()
+    client = redis.Redis(port=redis_port)
+    for call in (
+        lambda: client.execute_command("NOSUCHCMD", f"{ARG}-1"),
+        lambda: (client.lpush(f"fs:{KEY}", VALUE), client.get(f"fs:{KEY}")),
+    ):
+        with pytest.raises(redis.ResponseError):
+            call()
+    client.delete(f"fs:{KEY}")
+    failed = [s for s in redis_capture.spans() if s.status.status_code.name == "ERROR"]
+    assert failed
+    for span in failed:
+        assert span.events == ()
+        error_type = span.attributes["error.type"]
+        assert span.status.description == error_type
+        assert error_type == "ResponseError"
+    assert len(failed) == 2
+
+
+def test_watch_error_is_ok_and_not_logged(redis_port, redis_capture):
+    redis_capture.start()
+    watch, pipeline = redis_capture.total("WATCH"), redis_capture.total("PIPELINE")
+    key = f"watch:{KEY}"
+    other = redis.Redis(port=redis_port)
+    with redis.Redis(port=redis_port).pipeline() as pipe:
+        pipe.watch(key)
+        other.set(key, VALUE)
+        pipe.multi()
+        pipe.set(key, "x")
+        with pytest.raises(redis.WatchError):
+            pipe.execute()
+    assert redis_capture.total("WATCH") == watch + 1
+    assert redis_capture.total("PIPELINE") == pipeline + 1
+    assert not [r for r in redis_capture.records() if r.getMessage() == "redis command failed"]
+    redis_capture.assert_clean(KEY, VALUE)
+
+
+def test_blocking_command_is_never_slow(redis_port, redis_capture):
+    redis_capture.start()  # slow_ms=0: every non-blocking command is slow
+    blpop = redis_capture.total("BLPOP")
+    assert redis.Redis(port=redis_port).blpop(f"q:{QUEUE}", timeout=1) is None
+    assert redis_capture.total("BLPOP") == blpop + 1
+    messages = [r.getMessage() for r in redis_capture.records()]
+    assert "redis command slow" not in messages
+    redis_capture.assert_clean(QUEUE)
+
+
+def test_key_prefix_recorded_for_plain_keys_only(redis_port, redis_capture):
+    redis_capture.start()
+    client = redis.Redis(port=redis_port)
+    client.set("lst:abc", VALUE)
+    client.set("x y:1", VALUE)
+    assert [s.attributes.get("redis.key_prefix") for s in redis_capture.spans()] == ["lst", None]
+    from prometheus_client import generate_latest
+
+    assert "redis.key_prefix" not in generate_latest().decode()
+    redis_capture.assert_clean(VALUE, "abc")
+
+
+def test_pubsub_round_trip_still_delivers(redis_port, redis_capture):
+    redis_capture.start()
+    publish = redis_capture.total("PUBLISH")
+    channel = f"chan:{KEY}"
+    client = redis.Redis(port=redis_port)
+    pubsub = client.pubsub()
+    pubsub.subscribe(channel)
+    assert pubsub.get_message(timeout=2)["type"] == "subscribe"
+    client.publish(channel, VALUE)
+    message = pubsub.get_message(timeout=2)
+    pubsub.close()
+    assert message is not None and message["data"] == VALUE.encode()
+    assert redis_capture.total("PUBLISH") == publish + 1
