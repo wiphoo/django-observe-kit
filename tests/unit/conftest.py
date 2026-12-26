@@ -141,3 +141,24 @@ def _reset_request_context() -> Iterator[None]:
     reset_request_context()
     yield
     reset_request_context()
+
+
+@pytest.fixture(autouse=True)
+def _restore_sentry_client() -> Iterator[None]:
+    """Put the process-wide Sentry client back after every test.
+
+    ``init_sentry()`` (or ``sentry_sdk.init()``) installs a client on the global scope and its
+    integrations patch the process once. A client left behind keeps recording: the logging
+    integration then stores every later log call as a breadcrumb, and serializes those, with
+    the ``repr`` of their values, whenever an error is logged. Tests that log objects whose
+    ``repr`` logs again then loop through the SDK for minutes.
+    """
+    import sentry_sdk
+
+    scope = sentry_sdk.get_global_scope()
+    before = scope.client
+    yield
+    after = scope.client
+    scope.set_client(before)
+    if after.is_active() and after is not before:
+        after.close(timeout=0)
