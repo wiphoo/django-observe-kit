@@ -78,7 +78,7 @@ _DIGEST_PARAM_RE = re.compile(
 )
 _DIGEST_SECRETS = frozenset({"username", "response", "cnonce"})
 _COOKIE_RE = re.compile(r"""[^\n]+""")
-_GLUED_RE = re.compile(r"""[^\s"'<>]+""")
+_GLUED_RE = re.compile(r"""(?:[^\s"'<>,;]|[,;](?![\[{]))+""")
 
 
 def _is_placeholder(word: str) -> bool:
