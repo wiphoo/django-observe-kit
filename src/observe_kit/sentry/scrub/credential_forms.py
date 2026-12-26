@@ -155,12 +155,17 @@ def _value_spans(text: str, pos: int, name: str) -> list[tuple[int, int]]:
         spans: list[tuple[int, int]] = []
         cursor = digest.end()
         fields = 0
+        more = False
         while (param := _DIGEST_PARAM_RE.match(text, cursor)) is not None:
             fields += 1
             if param["key"].lower().rstrip("*") in _DIGEST_SECRETS:
                 spans.append(param.span("quoted" if param["quoted"] is not None else "bare"))
             cursor = param.end()
+            more = param[0].rstrip(" \t").endswith(",")
         if fields:
+            if more:
+                # A comma promises another parameter that did not parse: redact the rest.
+                spans.append((cursor, _line_end(text, cursor)))
             return spans
     scheme = (_AUTHORIZATION_SCHEME_RE if authorization else _SCHEME_RE).match(text, pos)
     # The scheme word stays when something follows it.

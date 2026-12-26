@@ -719,6 +719,16 @@ def test_a_comma_or_semicolon_before_a_bracket_is_idempotent() -> None:
         ("token: x;{2}", "token: REDACTED;{2}"),
         ('{"token": [1]},{"x":1}', '{"token": REDACTED},{"x":1}'),
         ("token: x,y", "token: REDACTED"),
+        (
+            'Authorization: Digest realm="r", odd-key.x=1, response="d", cnonce="c"',
+            'Authorization: Digest realm="r", REDACTED',
+        ),
+        (
+            'Authorization: Digest realm="r", ?=1, response="d" tail',
+            'Authorization: Digest realm="r", REDACTED',
+        ),
+        ('Authorization: Digest realm="r" tail', 'Authorization: Digest realm="r" tail'),
+        ('Authorization: Digest realm="r", ', 'Authorization: Digest realm="r", '),
         ("token: x;y", "token: REDACTED"),
         (
             'Authorization: Digest realm="r", username*=UTF-8\'\'J%C3%A4, response="d", cnonce="c"',
