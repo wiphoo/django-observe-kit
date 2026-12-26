@@ -52,6 +52,14 @@ FORMS = [
     ('token: ["a", "s3cr3t"', "token: REDACTED"),
     ('"token": [[[[[[[[["s3cr3t"]]]]]]]]]', '"token": REDACTED'),
     ("token: [a] b", "token: REDACTED b"),
+    ("token: [" + "a" * 4093 + "] tail", "token: REDACTED tail"),
+    ("token: [" + "a" * 4094 + "] tail", "token: REDACTED tail"),
+    ("token: [" + "a" * 4095 + "] tail", "token: REDACTED"),
+    ("token: " + "[" * 31 + "x" + "]" * 31 + " tail", "token: REDACTED tail"),
+    ("password: Token abc", "password: REDACTED abc"),
+    ("password: ApiKey abc", "password: REDACTED abc"),
+    ("Authorization: Digest abc", "Authorization: Digest REDACTED"),
+    ('token: digest username="u"', 'token: REDACTED username="u"'),
     ("token: [[[[a]]]] tail", "token: REDACTED tail"),
     ("token: " + "[" * 32 + "x" + "]" * 32 + " tail", "token: REDACTED tail"),
     ("token: " + "[" * 33 + "x" + "]" * 33 + " tail", "token: REDACTED"),
@@ -450,3 +458,90 @@ def test_bracketed_values_scale_linearly(unit: str, size: int) -> None:
     assert_scales_linearly(
         lambda n: (unit * (n // len(unit) + 1))[:n], redact_credential_forms, size
     )
+
+
+_IDEMPOTENCE_NAMES = ["token", "password", "x-api-key", "Authorization", "cookie", "secret"]
+_IDEMPOTENCE_SEPARATORS = [": ", " = ", "=", ":", " => ", '": ', "': ", '\\": ', "--"]
+_IDEMPOTENCE_VALUES = [
+    "x",
+    "[1,2]",
+    "[1,2]x",
+    "[1,2]x.y,",
+    "[1,2]#frag",
+    '{"a": 1}',
+    '{"a": 1}x',
+    '{"a": "}"}z',
+    '["a\\"]", "b"]tail',
+    '{"a": {"b": [1, {"c": "d"}]}}!',
+    "[[[[a]]]]b",
+    "[unclosed",
+    '{"a": "unclosed',
+    "{a}",
+    "{}",
+    "(x)",
+    "(((x)))y",
+    "((((((((((x",
+    "Bearer abc",
+    "basic abc]",
+    'Digest username="u", realm="r"',
+    "None,",
+    "a\\b",
+    "'q 1'",
+    '"q 1"x',
+]
+_IDEMPOTENCE_SURROUNDS = [
+    ("", ""),
+    ("bad: ", " tail"),
+    ("{", "}"),
+    ("(", ")"),
+    ('"', '"'),
+    ("a ", "\nnext"),
+]
+
+
+def _idempotence_texts() -> list[str]:
+    import random
+
+    rng = random.Random(26)
+    texts = []
+    for name in _IDEMPOTENCE_NAMES:
+        for separator in _IDEMPOTENCE_SEPARATORS:
+            for value in _IDEMPOTENCE_VALUES:
+                for before, after in _IDEMPOTENCE_SURROUNDS:
+                    texts.append(f"{before}{name}{separator}{value}{after}")
+    while len(texts) < 40_000:
+        parts = []
+        for _ in range(rng.randint(1, 3)):
+            parts.append(rng.choice(_IDEMPOTENCE_NAMES) + rng.choice(_IDEMPOTENCE_SEPARATORS))
+            parts.append(rng.choice(_IDEMPOTENCE_VALUES))
+            parts.append(rng.choice([" ", ", ", "\n", "", " and ", "; "]))
+        texts.append("".join(parts))
+    return texts
+
+
+def test_the_rule_is_idempotent() -> None:
+    texts = _idempotence_texts()
+    changed = []
+    for text in texts:
+        once = redact_bare_credentials(text)
+        if redact_bare_credentials(once) != once:
+            changed.append((text, once))
+
+    assert len(texts) >= 40_000
+    assert not changed, f"{len(changed)} not idempotent, such as {changed[:5]}"
+
+
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [
+        ("token: [1,2]x", "token: REDACTED"),
+        ("token: [1,2]#frag tail", "token: REDACTED tail"),
+        ('token: {"a": 1}z, next', "token: REDACTED, next"),
+        ('{"token": ["a"]}', '{"token": REDACTED}'),
+        ("token: [1,2] x", "token: REDACTED x"),
+        ('token: {"a": 1} {"b": 2}', 'token: REDACTED {"b": 2}'),
+        ("token: [a\nb] tail", "token: REDACTED\nb] tail"),
+    ],
+)
+def test_text_glued_to_a_container_is_part_of_the_value(text: str, expected: str) -> None:
+    assert redact_bare_credentials(text) == expected
