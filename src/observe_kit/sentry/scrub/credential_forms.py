@@ -75,6 +75,7 @@ _SCHEME_RE = re.compile(r"""(?:bearer|basic|negotiate)[ \t]+""", re.IGNORECASE)
 _AUTHORIZATION_SCHEME_RE = re.compile(
     r"""(?:bearer|basic|negotiate|token|apikey|digest)[ \t]+""", re.IGNORECASE
 )
+_SCHEME_WORD_RE = re.compile(r"""[\w~+/.-]""")
 _DIGEST_RE = re.compile(r"""digest[ \t]+""", re.IGNORECASE)
 _DIGEST_PARAM_RE = re.compile(
     r"""(?P<key>[a-z]+\*?)[ \t]*=[ \t]*"""
@@ -171,6 +172,15 @@ def _value_spans(text: str, pos: int, name: str) -> list[tuple[int, int]]:
     # The scheme word stays when something follows it.
     if scheme and _bare_span(text, scheme.end()) != (scheme.end(), scheme.end()):
         pos = scheme.end()
+    elif authorization and _SCHEME_WORD_RE.match(text, pos):
+        # A scheme word this module does not know (``DPoP``, ``OAuth``): nothing on the line
+        # after the header name is kept, so its parameters cannot be left behind.
+        first = _bare_span(text, pos)
+        if (
+            not _is_placeholder(text[slice(*first)])
+            and text[first[1] : _line_end(text, pos)].strip()
+        ):
+            return [(pos, _line_end(text, pos))]
     return [_bare_span(text, pos)]
 
 
