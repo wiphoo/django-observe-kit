@@ -55,11 +55,22 @@ _VALUE_RE = re.compile(
     rf"""|(?P<bare>{_BARE_CHAR}+)""",
     re.IGNORECASE,
 )
-# A value may sit inside a few opening brackets: ``(abc)``, ``["abc"]``.
-_OPENERS_RE = re.compile(r"""[\[({]{0,8}""")
-# The authorization header names: a scheme word may come before the credentials.
+# Up to this many ``(`` may open a value: ``(abc)``. More are read as the rest of the line.
+_MAX_PARENS = 8
+# A ``[`` or ``{`` value is read to its matching close, within these bounds; when it is
+# unclosed or the bounds are hit, to the end of the line.
+_MAX_DEPTH = 32
+_MAX_CONTAINER = 4096
+# A bracket, a quoted string (so a bracket inside it does not count), or other text.
+_CONTAINER_TOKEN_RE = re.compile(
+    r"""[\[\](){}]|"(?:[^"\\\n]|\\.)*"|'(?:[^'\\\n]|\\.)*'|[^\[\](){}"'\n]+"""
+)
+# The authorization header names: more scheme words, and Digest fields.
 _AUTHORIZATION = frozenset({"authorization", "proxy-authorization", "x-authorization"})
-_SCHEME_RE = re.compile(r"""(?:bearer|basic|negotiate|token|apikey)[ \t]+""", re.IGNORECASE)
+_SCHEME_RE = re.compile(r"""(?:bearer|basic|negotiate)[ \t]+""", re.IGNORECASE)
+_AUTHORIZATION_SCHEME_RE = re.compile(
+    r"""(?:bearer|basic|negotiate|token|apikey|digest)[ \t]+""", re.IGNORECASE
+)
 _DIGEST_RE = re.compile(r"""digest[ \t]+""", re.IGNORECASE)
 _DIGEST_PARAM_RE = re.compile(
     r"""(?P<key>[a-z]+)[ \t]*=[ \t]*(?:"(?P<quoted>[^"\n]*)"|(?P<bare>[^\s,"]+))[ \t]*,?[ \t]*""",
@@ -76,10 +87,37 @@ def _is_placeholder(word: str) -> bool:
     )
 
 
+def _line_end(text: str, pos: int) -> int:
+    end = text.find("\n", pos)
+    return len(text) if end < 0 else end
+
+
+def _container_end(text: str, pos: int) -> int:
+    """The end of the ``[`` or ``{`` value at ``pos``: its matching close, or the line end."""
+    depth = 0
+    limit = min(len(text), pos + _MAX_CONTAINER)
+    cursor = pos
+    while cursor < limit and (token := _CONTAINER_TOKEN_RE.match(text, cursor)) is not None:
+        first = token[0][0]
+        if first in "[{(":
+            depth += 1
+            if depth > _MAX_DEPTH:
+                break
+        elif first in "]})":
+            depth -= 1
+            if depth == 0:
+                return token.end()
+        cursor = token.end()
+    return _line_end(text, pos)
+
+
 def _bare_span(text: str, pos: int) -> tuple[int, int]:
     """The span of the value that starts at ``pos`` (empty when there is none)."""
-    opened = _OPENERS_RE.match(text, pos)
-    start = opened.end() if opened else pos
+    start = pos
+    while start - pos < _MAX_PARENS and text.startswith("(", start):
+        start += 1
+    if text.startswith("(", start):
+        return pos, _line_end(text, start)
     match = _VALUE_RE.match(text, start)
     if match is None:
         return pos, pos
@@ -88,11 +126,8 @@ def _bare_span(text: str, pos: int) -> tuple[int, int]:
     if match["q"]:
         return match.span("quoted_value")
     begin, end = match.span("bare")
-    word = text[pos:end]
-    stripped = word.rstrip(TRAILING)
-    # A placeholder, whole or without the punctuation after it.
-    if _is_placeholder(word) or _is_placeholder(stripped):
-        return end, end
+    if text[begin] in "[{":
+        return begin, _container_end(text, begin)
     return begin, begin + len(text[begin:end].rstrip(TRAILING))
 
 
@@ -102,20 +137,22 @@ def _value_spans(text: str, pos: int, name: str) -> list[tuple[int, int]]:
         # A cookie value holds ``;`` and ``=``: it runs to the end of the line.
         cookie = _COOKIE_RE.match(text, pos)
         return [cookie.span()] if cookie else []
-    if name in _AUTHORIZATION:
-        digest = _DIGEST_RE.match(text, pos)
-        if digest:
-            spans: list[tuple[int, int]] = []
-            cursor = digest.end()
-            while (param := _DIGEST_PARAM_RE.match(text, cursor)) is not None:
-                if param["key"].lower() in _DIGEST_SECRETS:
-                    spans.append(param.span("quoted" if param["quoted"] is not None else "bare"))
-                cursor = param.end()
-            if spans:
-                return spans
-        scheme = _SCHEME_RE.match(text, pos)
-        if scheme and _bare_span(text, scheme.end()) != (scheme.end(), scheme.end()):
-            pos = scheme.end()
+    authorization = name in _AUTHORIZATION
+    if authorization and (digest := _DIGEST_RE.match(text, pos)) is not None:
+        spans: list[tuple[int, int]] = []
+        cursor = digest.end()
+        fields = 0
+        while (param := _DIGEST_PARAM_RE.match(text, cursor)) is not None:
+            fields += 1
+            if param["key"].lower() in _DIGEST_SECRETS:
+                spans.append(param.span("quoted" if param["quoted"] is not None else "bare"))
+            cursor = param.end()
+        if fields:
+            return spans
+    scheme = (_AUTHORIZATION_SCHEME_RE if authorization else _SCHEME_RE).match(text, pos)
+    # The scheme word stays when something follows it.
+    if scheme and _bare_span(text, scheme.end()) != (scheme.end(), scheme.end()):
+        pos = scheme.end()
     return [_bare_span(text, pos)]
 
 
@@ -137,7 +174,7 @@ def redact_credential_forms(text: str) -> str:
         for start, end in _value_spans(text, match.end(), name):
             scanned = max(scanned, end)
             value = text[start:end]
-            if value.strip() and not NOT_A_SECRET_RE.fullmatch(value):
+            if value.strip() and not _is_placeholder(value):
                 parts += (text[copied:start], QUERY_REDACTED)
                 copied = end
     if not parts:
