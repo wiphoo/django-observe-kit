@@ -78,6 +78,7 @@ _DIGEST_PARAM_RE = re.compile(
 )
 _DIGEST_SECRETS = frozenset({"username", "response", "cnonce"})
 _COOKIE_RE = re.compile(r"""[^\n]+""")
+_GLUED_RE = re.compile(r"""[^\s"'<>]+""")
 
 
 def _is_placeholder(word: str) -> bool:
@@ -127,7 +128,10 @@ def _bare_span(text: str, pos: int) -> tuple[int, int]:
         return match.span("quoted_value")
     begin, end = match.span("bare")
     if text[begin] in "[{":
-        return begin, _container_end(text, begin)
+        close = _container_end(text, begin)
+        # Text glued to the close belongs to the value, as it does for a bare value.
+        glued = _GLUED_RE.match(text, close)
+        return begin, close + len(glued[0].rstrip(TRAILING)) if glued else close
     return begin, begin + len(text[begin:end].rstrip(TRAILING))
 
 
