@@ -48,10 +48,14 @@ _NAME_RE = re.compile(
 # followed by a quote.
 _BARE_CHAR = r"""(?:[^\s"'<>\\]|\\(?!["']))"""
 _VALUE_RE = re.compile(
-    # inside backslash-escaped quotes: up to the next quote or backslash
-    rf"""(?P<escaped>\\{{1,4}}["'])(?P<escaped_value>[^"'\\\n]*)"""
-    # quoted: up to the closing quote, honouring escapes; an unclosed one ends the line
-    rf"""|(?P<q>["'])(?P<quoted_value>(?:(?!(?P=q))[^\\\n]|\\.)*)(?P=q)?"""
+    # inside backslash-escaped quotes: up to the same escaped quote (the same number of
+    # backslashes and the same quote character), or the end of the line
+    rf"""(?P<escaped>(?P<eb>\\{{1,4}})(?P<eq>["']))"""
+    rf"""(?P<escaped_value>(?:(?!(?<!\\)(?P=eb)(?P=eq))[^\n])*)"""
+    # quoted: up to the closing quote, honouring escapes; a quote directly followed by a
+    # word character, or directly after a backslash pair, does not close it; an unclosed
+    # one ends the line
+    rf"""|(?P<q>["'])(?P<quoted_value>(?:(?!(?P=q))[^\\\n]|\\.|(?P=q)(?=\w)|(?<=\\)(?P=q))*)(?P=q)?"""
     rf"""|(?P<bare>{_BARE_CHAR}+)""",
     re.IGNORECASE,
 )
@@ -73,7 +77,8 @@ _AUTHORIZATION_SCHEME_RE = re.compile(
 )
 _DIGEST_RE = re.compile(r"""digest[ \t]+""", re.IGNORECASE)
 _DIGEST_PARAM_RE = re.compile(
-    r"""(?P<key>[a-z]+)[ \t]*=[ \t]*(?:"(?P<quoted>[^"\n]*)"|(?P<bare>[^\s,"]+))[ \t]*,?[ \t]*""",
+    r"""(?P<key>[a-z]+)[ \t]*=[ \t]*"""
+    r"""(?:"(?P<quoted>(?:[^"\\\n]|\\.)*)"|(?P<bare>[^\s,"]+))[ \t]*,?[ \t]*""",
     re.IGNORECASE,
 )
 _DIGEST_SECRETS = frozenset({"username", "response", "cnonce"})

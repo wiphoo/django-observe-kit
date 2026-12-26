@@ -349,6 +349,11 @@ def test_url_owned_generated_pairs_are_left_to_the_url_passes() -> None:
 _HOSTILE_UNITS = [
     "password: x ",
     "password: ",
+    'password: \\"' + 'a\\"' * 50 + " ",
+    "password: \\'" + "a\\\\" * 50 + " ",
+    'password: \\\\\\"' + '\\"' * 50 + " ",
+    'password: "a"' * 5 + ' "a"b' * 5 + " ",
+    "authorization: digest " + 'username="\\"' * 20 + " ",
     "password" + " " * 64 + "x ",
     '"password": "',
     "--password ",
@@ -469,7 +474,7 @@ def test_bracketed_values_scale_linearly(unit: str, size: int) -> None:
 
 
 _IDEMPOTENCE_NAMES = ["token", "password", "x-api-key", "Authorization", "cookie", "secret"]
-_IDEMPOTENCE_SEPARATORS = [": ", " = ", "=", ":", " => ", '": ', "': ", '\\": ', "--"]
+_IDEMPOTENCE_SEPARATORS = [": ", " = ", "=", ":", " => ", '": ', "': ", '\\": ', "--", '\\\\\\": ']
 _IDEMPOTENCE_VALUES = [
     "x",
     "[1,2]",
@@ -488,6 +493,11 @@ _IDEMPOTENCE_VALUES = [
     "{}",
     "(x)",
     "(((x)))y",
+    '\\"abc\'def\\"',
+    '\\"a\\\\b\\" tail',
+    '\\\\\\"a\\\\\\" x',
+    '"a\\\\"b"',
+    "'a\\'b'c",
     "((((((((((x",
     "Bearer abc",
     "basic abc]",
@@ -560,4 +570,76 @@ def test_the_rule_is_idempotent() -> None:
     ],
 )
 def test_text_glued_to_a_container_is_part_of_the_value(text: str, expected: str) -> None:
+    assert redact_bare_credentials(text) == expected
+
+
+_AWKWARD_VALUES = [
+    "abc'CANARY",
+    'a"CANARY',
+    "a\\CANARY",
+    "a\\\\CANARY",
+    "a\\'CANARY",
+    'a\\"CANARY',
+    "a'b\"c\\dCANARY",
+    "CANARY\\",
+    "CANARY'",
+    'CANARY"',
+    "CANARY\\\\",
+    "a b CANARY, c",
+]
+
+
+def _encodings(value: str) -> list[str]:
+    import json
+
+    data = {"password": value}
+    once = json.dumps(data)
+    twice = json.dumps(once)
+    return [
+        once,
+        twice,
+        json.dumps(twice),
+        repr(data),
+        repr(once),
+        repr(twice),
+        repr({"outer": once, "x": 1}),
+        str({"outer": twice}),
+        f"failed: {twice} tail",
+        f"{twice}",
+        f"x {json.dumps(twice)} and more 'text\"",
+        once + "\\",
+        twice + "\\'",
+    ]
+
+
+@pytest.mark.parametrize("value", _AWKWARD_VALUES)
+def test_encoded_values_leave_no_suffix(value: str) -> None:
+    for text in _encodings(value):
+        out = redact_bare_credentials(text)
+        assert "CANARY" not in out, (text, out)
+        assert redact_bare_credentials(out) == out, (text, out)
+
+
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [
+        (r"""{\"password\": \"abc'def\"}""", r"""{\"password\": \"REDACTED\"}"""),
+        (
+            r"""{\"password\": \"a\\b c\"}, \"x\": 1""",
+            r"""{\"password\": \"REDACTED\"}, \"x\": 1""",
+        ),
+        (
+            r"""{\\\"password\\\": \\\"a\\\\\\\"b\\\"} tail""",
+            r"""{\\\"password\\\": \\\"REDACTED\\\"} tail""",
+        ),
+        ('password: "C:\\\\" tail', 'password: "REDACTED'),
+        ('{"password": "a\\\\"b"}', '{"password": "REDACTED"}'),
+        (
+            r"""Authorization: Digest realm="a\"b", username="alice", response="d", cnonce="c" """,
+            r"""Authorization: Digest realm="a\"b", username="REDACTED", response="REDACTED", """
+            r"""cnonce="REDACTED" """,
+        ),
+    ],
+)
+def test_escaped_quotes_end_only_at_the_matching_escaped_quote(text: str, expected: str) -> None:
     assert redact_bare_credentials(text) == expected
