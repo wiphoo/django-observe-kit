@@ -9,6 +9,7 @@ setup and teardown) and fails if an autouse restore fixture stops working.
 from collections.abc import Iterator
 
 import pytest
+import sentry_sdk
 
 import observe_kit.pii_rules as pii_rules
 from observe_kit.context import get_request_context, reset_request_context
@@ -20,11 +21,13 @@ def _after_module() -> Iterator[None]:
     before = pii_rules._global_pii_config
     levels = dict(before._levels) if before is not None else None
     reset_request_context()
+    active = sentry_sdk.get_client().is_active()
     yield
     assert pii_rules._global_pii_config is before, "global PII config object was not restored"
     after = pii_rules._global_pii_config
     assert (dict(after._levels) if after is not None else None) == levels, "PII levels leaked"
     assert get_request_context().route is None, "request context route leaked"
+    assert sentry_sdk.get_client().is_active() == active, "global Sentry client leaked"
 
 
 def test_replacing_the_global_pii_config_is_undone() -> None:
@@ -40,3 +43,8 @@ def test_in_place_mutation_of_the_pii_config_is_undone() -> None:
 
 def test_a_leftover_request_route_is_undone() -> None:
     get_request_context().route = "leaked-route"
+
+
+def test_a_global_sentry_client_is_detached() -> None:
+    sentry_sdk.init(dsn="https://k@sentry.invalid/1")
+    assert sentry_sdk.get_client().is_active()

@@ -108,7 +108,6 @@ def sentry(monkeypatch: pytest.MonkeyPatch) -> Iterator[Sentry]:
         try:
             yield Sentry(monkeypatch)
         finally:
-            sentry_sdk.init()  # detach the capture client
             sentry_sdk.get_isolation_scope().clear_breadcrumbs()
             LOGGER.setLevel(original_level)
             django_logger.setLevel(django_level)

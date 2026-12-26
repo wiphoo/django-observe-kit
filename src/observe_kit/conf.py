@@ -21,7 +21,7 @@ DROP_HEADERS = {
     "proxy-authorization", "x-authorization", "x-auth-token", "x-token", "x-api-token",
     "x-vault-token", "x-secret", "x-csrftoken", "x-csrf-token", "x-xsrf-token",
     "x-hub-signature", "x-hub-signature-256", "stripe-signature", "x-slack-signature",
-    "api-key",
+    "api-key", "x-gitlab-token", "x-telegram-bot-api-secret-token",
 }  # fmt: skip
 MASK_FIELDS = {"email", "phone"}
 HASH_FIELDS = {"user-agent", "ip"}
@@ -37,6 +37,8 @@ QUERY_SECRET_KEYS = frozenset(
         "x-amz-signature", "x-amz-credential", "x-amz-security-token", "awsaccesskeyid",
         "x-goog-signature", "password1", "password2", "old_password", "new_password1",
         "new_password2", "csrfmiddlewaretoken", "client_secret", "id_token",
+        "user_password", "db_password", "email_host_password", "secret_key", "private_key",
+        "auth_token", "aws_secret_access_key", "aws_session_token", "passphrase", "jwt",
     }
 )  # fmt: skip
 # Marker for a redacted query value (OTel semconv). Bracket-free so a rescan of the

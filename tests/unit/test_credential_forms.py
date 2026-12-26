@@ -111,7 +111,7 @@ KEPT = [
     "secret: ***",
     "Authorization header missing",
     "Missing header: authorization",
-    "user_password: x",
+    "my_password: x",
     "x-password: x",
     "cfg.password: x",
     "code: 404",

@@ -11,7 +11,7 @@ from .credential_forms import redact_credential_forms
 
 # Only the names that are unambiguous outside a URL query: ``code=404`` or ``key=...``
 # in prose is usually ordinary data. The name must start the text or follow one of
-# these separators, so ``user_password=`` and ``csrf_token=`` are not matched.
+# these separators, so ``my_password=`` and ``csrf_token=`` are not matched.
 _SEPARATORS = r"""\s(\[{"',;:?&)\]}|"""
 _NAMES = "|".join(map(re.escape, sorted(BODY_SECRET_KEYS, key=len, reverse=True)))
 # Where the next credential starts. An unquoted value stops there: reading on would
