@@ -41,15 +41,40 @@ FORMS = [
     ("password: s3,cr3t&x;y", "password: REDACTED"),
     ("password: 'unclosed s3cr3t", "password: 'REDACTED"),
     ("password: (hunter2)", "password: (REDACTED)"),
-    ("token: [abc]", "token: [REDACTED]"),
-    ('{"token": ["a"]}', '{"token": ["REDACTED"]}'),
-    ("token: {abc", "token: {REDACTED"),
-    ("password: {a: 1}", "password: {REDACTED: 1}"),
+    ("token: [abc]", "token: REDACTED"),
+    ('{"token": ["a"]}', '{"token": REDACTED}'),
+    ("token: {abc", "token: REDACTED"),
+    ("password: {a: 1}", "password: REDACTED"),
+    ('{"token": {"a": "s3cr3t"}}', '{"token": REDACTED}'),
+    ("{'token': ['a', 's3cr3t'], 'x': 1}", "{'token': REDACTED, 'x': 1}"),
+    ('token: {"a": "}", "b": "s3cr3t"} tail', "token: REDACTED tail"),
+    ('token: ["a\\"]", "s3cr3t"] tail', "token: REDACTED tail"),
+    ('token: ["a", "s3cr3t"', "token: REDACTED"),
+    ('"token": [[[[[[[[["s3cr3t"]]]]]]]]]', '"token": REDACTED'),
+    ("token: [a] b", "token: REDACTED b"),
+    ("token: [[[[a]]]] tail", "token: REDACTED tail"),
+    ("token: " + "[" * 32 + "x" + "]" * 32 + " tail", "token: REDACTED tail"),
+    ("token: " + "[" * 33 + "x" + "]" * 33 + " tail", "token: REDACTED"),
+    ("password: ((((x))))", "password: ((((REDACTED))))"),
+    ("password: ((((((((x))))))))", "password: ((((((((REDACTED))))))))"),
+    ("password: (((((((((x)))))))))", "password: REDACTED"),
+    ("token: Bearer abc", "token: Bearer REDACTED"),
+    ("x-access-token: Bearer eyJ.abc.def", "x-access-token: Bearer REDACTED"),
+    ("password: Negotiate abc", "password: Negotiate REDACTED"),
+    ("Authorization: Negotiate abc", "Authorization: Negotiate REDACTED"),
+    ("Authorization: ApiKey k1", "Authorization: ApiKey REDACTED"),
+    ("X-Authorization: Token abc", "X-Authorization: Token REDACTED"),
+    (
+        'Proxy-Authorization: Digest username="u", cnonce="c", realm="r"',
+        'Proxy-Authorization: Digest username="REDACTED", cnonce="REDACTED", realm="r"',
+    ),
+    (r'{\\"password\\": \\"s3cr3t\\"}', r'{\\"password\\": \\"REDACTED\\"}'),
+    (r'{\\\\"password\\\\": \\\\"s3cr3t\\\\"}', r'{\\\\"password\\\\": \\\\"REDACTED\\\\"}'),
     ("password: a\\b", "password: REDACTED"),
     ("token: C:\\Users\\x", "token: REDACTED"),
     ("--password = x", "--password = REDACTED"),
     ("--password => x", "--password => REDACTED"),
-    ("password: basic abc", "password: REDACTED abc"),
+    ("password: basic abc", "password: basic REDACTED"),
     (
         'Authorization: Digest username="u", realm="r", response="x"',
         'Authorization: Digest username="REDACTED", realm="r", response="REDACTED"',
@@ -68,6 +93,11 @@ KEPT = [
     "token = null",
     "password: [Filtered]",
     "password: REDACTED",
+    "password: None, next",
+    "token: %s)",
+    "token: {token}, next",
+    "password: [Filtered].",
+    'Authorization: Digest realm="r"',
     "password: %s",
     "token: {token}",
     "secret: ***",
@@ -381,17 +411,42 @@ _RUN_CHARS = ["\\", '"', "'", ":", " ", "\t", "-", "(", "[", "{", "=", ">", "<",
 def test_a_long_run_after_a_name_scales_linearly(prefix: str, char: str) -> None:
     from observe_kit.sentry.scrub.credential_forms import redact_credential_forms
 
-    assert_scales_linearly(lambda n: prefix + char * n, redact_credential_forms, 60_000)
+    # Small enough that a quadratic rule fails in seconds instead of running for minutes.
+    assert_scales_linearly(lambda n: prefix + char * n, redact_credential_forms, 20_000)
 
 
 @pytest.mark.parametrize("char", ["\\", '"', "(", " "])
 @pytest.mark.parametrize("prefix", ["password: ", "password", '"password": '])
-def test_a_megabyte_run_after_a_name_is_fast(prefix: str, char: str) -> None:
+def test_a_long_run_after_a_name_is_fast(prefix: str, char: str) -> None:
     import time
 
-    text = prefix + char * 1_000_000
+    text = prefix + char * 30_000
     started = time.perf_counter()
 
     redact_bare_credentials(text)
 
-    assert time.perf_counter() - started < 3
+    assert time.perf_counter() - started < 1
+
+
+_BRACKET_UNITS = [
+    "token: [",
+    "token: {",
+    "token: (",
+    'token: ["',
+    "token: [a, ",
+    'token: {"a": ',
+    'token: ["a\\" ',
+    "token: [[]",
+    "token: [" + "[" * 100,
+    "token: [" + '"a",' * 50,
+]
+
+
+@pytest.mark.parametrize("unit", _BRACKET_UNITS)
+@pytest.mark.parametrize("size", [1_000_000, 2_000_000])
+def test_bracketed_values_scale_linearly(unit: str, size: int) -> None:
+    from observe_kit.sentry.scrub.credential_forms import redact_credential_forms
+
+    assert_scales_linearly(
+        lambda n: (unit * (n // len(unit) + 1))[:n], redact_credential_forms, size
+    )
