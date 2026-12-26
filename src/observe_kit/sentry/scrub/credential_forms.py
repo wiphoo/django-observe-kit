@@ -77,12 +77,13 @@ _AUTHORIZATION_SCHEME_RE = re.compile(
 )
 _DIGEST_RE = re.compile(r"""digest[ \t]+""", re.IGNORECASE)
 _DIGEST_PARAM_RE = re.compile(
-    r"""(?P<key>[a-z]+)[ \t]*=[ \t]*"""
+    r"""(?P<key>[a-z]+\*?)[ \t]*=[ \t]*"""
     r"""(?:"(?P<quoted>(?:[^"\\\n]|\\.)*)"|(?P<bare>[^\s,"]+))[ \t]*,?[ \t]*""",
     re.IGNORECASE,
 )
 _DIGEST_SECRETS = frozenset({"username", "response", "cnonce"})
 _COOKIE_RE = re.compile(r"""[^\n]+""")
+_LIST_JOIN_RE = re.compile(r"""[,;][\[{]""")
 _GLUED_RE = re.compile(r"""(?:[^\s"'<>,;]|[,;](?![\[{]))+""")
 
 
@@ -137,7 +138,10 @@ def _bare_span(text: str, pos: int) -> tuple[int, int]:
         # Text glued to the close belongs to the value, as it does for a bare value.
         glued = _GLUED_RE.match(text, close)
         return begin, close + len(glued[0].rstrip(TRAILING)) if glued else close
-    return begin, begin + len(text[begin:end].rstrip(TRAILING))
+    # Like the text glued to a container, a bare word ends before a ``,`` or ``;`` and a bracket.
+    cut = _LIST_JOIN_RE.search(text, begin, end)
+    word = text[begin : cut.start() if cut else end]
+    return begin, begin + len(word.rstrip(TRAILING))
 
 
 def _value_spans(text: str, pos: int, name: str) -> list[tuple[int, int]]:
@@ -153,7 +157,7 @@ def _value_spans(text: str, pos: int, name: str) -> list[tuple[int, int]]:
         fields = 0
         while (param := _DIGEST_PARAM_RE.match(text, cursor)) is not None:
             fields += 1
-            if param["key"].lower() in _DIGEST_SECRETS:
+            if param["key"].lower().rstrip("*") in _DIGEST_SECRETS:
                 spans.append(param.span("quoted" if param["quoted"] is not None else "bare"))
             cursor = param.end()
         if fields:

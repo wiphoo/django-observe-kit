@@ -505,6 +505,18 @@ _IDEMPOTENCE_VALUES = [
     "None,",
     "a\\b",
     "'q 1'",
+    "[1],[2]",
+    "[1];{2}",
+    "x,[2]",
+    "x;{2}",
+    "x,{2},y",
+    '{"a": [1]},{"x":1}',
+    '[1],\\"a\\"',
+    '\\"a\\\\" b\\"',
+    '\\"abc\'def\\"',
+    '"a\\\\"b" tail',
+    'realm="a\\"b", username="u", response="r"',
+    "Digest username*=UTF-8''J%C3%A4, response=\"r\"",
     '"q 1"x',
 ]
 _IDEMPOTENCE_SURROUNDS = [
@@ -642,4 +654,80 @@ def test_encoded_values_leave_no_suffix(value: str) -> None:
     ],
 )
 def test_escaped_quotes_end_only_at_the_matching_escaped_quote(text: str, expected: str) -> None:
+    assert redact_bare_credentials(text) == expected
+
+
+_JOINERS = [",", ";"]
+_BRACKETS = ["[2]", "{2}", '{"x":1}']
+_FAMILY_NAMES = [
+    "token",
+    "password",
+    "jwt",
+    "private_key",
+    "secret_key",
+    "passphrase",
+    "auth_token",
+    "user_password",
+    "db_password",
+    "email_host_password",
+    "aws_secret_access_key",
+    "aws_session_token",
+    "x-gitlab-token",
+    "x-telegram-bot-api-secret-token",
+]
+_FAMILY_VALUES = ["[1]", "{1}", '{"a": [1]}', "x", "abc", "x.y", "(x)"]
+
+
+def _bracket_family() -> list[str]:
+    texts = []
+    for name in _FAMILY_NAMES:
+        for value in _FAMILY_VALUES:
+            for joiner in _JOINERS:
+                for bracket in _BRACKETS:
+                    texts += [
+                        f"{name}: {value}{joiner}{bracket}",
+                        f"{name}: {value}{joiner}{bracket}{joiner}{value}",
+                        f'{{"{name}": {value}}}{joiner}{bracket}',
+                        f"{name}={value}{joiner}{bracket} tail",
+                        f"a{joiner}{bracket} {name}: {value}{joiner} {bracket}",
+                        f"{name} = {value}{joiner}{bracket}{value}",
+                        f"--{name} {value}{joiner}{bracket}",
+                        f'"{name}": "{value}"{joiner}{bracket}',
+                        f"{name}: {value}{joiner}{bracket} {name}: {value}{joiner}{bracket}",
+                    ]
+    return texts
+
+
+def test_a_comma_or_semicolon_before_a_bracket_is_idempotent() -> None:
+    texts = _bracket_family()
+    changed = [
+        t
+        for t in texts
+        if redact_bare_credentials(redact_bare_credentials(t)) != redact_bare_credentials(t)
+    ]
+
+    assert len(texts) >= 4800
+    assert not changed, f"{len(changed)} not idempotent, such as {changed[:5]}"
+
+
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [
+        ("token: [1],[2]", "token: REDACTED,[2]"),
+        ("token: [1];{2}", "token: REDACTED;{2}"),
+        ("token: x,[2]", "token: REDACTED,[2]"),
+        ("token: x;{2}", "token: REDACTED;{2}"),
+        ('{"token": [1]},{"x":1}', '{"token": REDACTED},{"x":1}'),
+        ("token: x,y", "token: REDACTED"),
+        ("token: x;y", "token: REDACTED"),
+        (
+            'Authorization: Digest realm="r", username*=UTF-8\'\'J%C3%A4, response="d", cnonce="c"',
+            'Authorization: Digest realm="r", username*=REDACTED, response="REDACTED", '
+            'cnonce="REDACTED"',
+        ),
+    ],
+)
+def test_a_bare_word_and_a_container_end_at_a_comma_before_a_bracket(
+    text: str, expected: str
+) -> None:
     assert redact_bare_credentials(text) == expected
