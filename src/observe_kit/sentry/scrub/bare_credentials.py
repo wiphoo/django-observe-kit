@@ -5,6 +5,9 @@ from __future__ import annotations
 import re
 
 from ...conf import BODY_SECRET_KEYS, QUERY_REDACTED
+from .credential_forms import NOT_A_SECRET_RE as _NOT_A_SECRET_RE
+from .credential_forms import TRAILING as _TRAILING
+from .credential_forms import redact_credential_forms
 
 # Only the names that are unambiguous outside a URL query: ``code=404`` or ``key=...``
 # in prose is usually ordinary data. The name must start the text or follow one of
@@ -27,12 +30,6 @@ _ASSIGNMENT_RE = re.compile(
     rf"""|(?:["'](?![)\]}},;:]))?(?!=)(?P<bare>(?:(?!{_NEXT})[^\s&"'<>])+))""",
     re.IGNORECASE,
 )
-# Values that hide nothing: empty-ish, format placeholders and redaction markers.
-_NOT_A_SECRET_RE = re.compile(
-    r"None|null|\?|\*+|%(?:\([^)]*\))?[a-z]|\{\w*\}?|\[Filtered\]?|" + QUERY_REDACTED
-)
-# Sentence punctuation after a value, not part of it.
-_TRAILING = ",;:.)]}"
 # The last character that ends a URL: whitespace, or one a URL does not hold unencoded.
 _LAST_URL_END_RE = re.compile(r"""[\s"'<>](?=[^\s"'<>]*\Z)""")
 # A ``?`` that follows something: the word is a URL or a path with a query. A ``#``
@@ -43,11 +40,17 @@ _URL_MARK_RE = re.compile(r"""(?<=[^\s(\[{"'])\?""")
 def redact_bare_credentials(text: str) -> str:
     """Redact the values of listed credential names written outside any URL.
 
-    A ``?name=`` or ``&name=`` pair of a URL or path query is left to the URL
-    scrubbing, where operator mask and hash rules apply.
+    The forms are ``name=value`` and, through :func:`redact_credential_forms`,
+    ``name: value``, ``"name": "value"``, ``--name value`` and the like. A
+    ``?name=`` or ``&name=`` pair of a URL or path query is left to the URL
+    scrubbing, where operator mask and hash rules apply. Returns ``text`` itself
+    when nothing is redacted.
     """
-    if "=" not in text:
-        return text
+    redacted = _redact_assignments(text) if "=" in text else text
+    return redact_credential_forms(text if redacted == text else redacted)
+
+
+def _redact_assignments(text: str) -> str:
     # How far the text has been searched for URL context, and what was found.
     scanned = 0
     in_url = False
