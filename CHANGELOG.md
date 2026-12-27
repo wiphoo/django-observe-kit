@@ -4,6 +4,8 @@ All notable changes to this project will be documented in this file.
 
 ## [Unreleased]
 
+## [0.7.0] - 2026-12-27
+
 ### Upgrade notes
 
 - **More credential names are redacted.** `password1`, `password2`, `old_password`, `new_password1`, `new_password2`, `csrfmiddlewaretoken`, `client_secret` and `id_token` are now on the credential list. Their values become `[Filtered]` in Sentry request bodies and attached data, in `audit()` payloads and in log fields, and `REDACTED` in URL queries (Sentry URLs and query strings, and OpenTelemetry span text including the `http.target` attribute) and in `name=value` text.
@@ -16,6 +18,7 @@ All notable changes to this project will be documented in this file.
 - **Sentry events: in a list or tuple that you attach, the item after a listed credential name is now replaced with `[Filtered]`,** wherever the list sits. The names are the credential list and `DROP_HEADERS`. A list that holds such a name as its last item, or followed by an empty string or `None`, is kept with that item as it is. Ordinary lists of names are affected too: `["username", "password", "email"]` becomes `["username", "password", "[Filtered]"]`.
 - **Sentry events: text you attach that contains a listed credential name used as a key is now replaced as a whole with `[Filtered]`.** This also applies to string values in a request body, so text a user typed into a form field can be replaced, and to `logentry.params` and the `extra` of a log call. The rest of that text is not sent either, including values that are not secrets: `The 'password', 'email' fields are required` and `{"token": null, "user": "bob"}` both become `[Filtered]`. The names are the credential list and `DROP_HEADERS`, matched exactly and case-insensitively. A name matches when it is quoted and followed by `:` or `,`, or when it is followed by `=` and a quote, or by `b` or `bytearray(b` and then a quote; in that form up to two hyphens may start the word (`--password='x'` matches, `x-password='x'` is kept). Text where a name is not used that way, such as `Please reset your password, then log in` or `['username', 'password']`, is kept.
 - **Credential values in message text are redacted in more written forms.** In log messages, exception messages, breadcrumb messages, span text and the JSON log line, text that uses a listed credential name followed by `:`, `=>` or a spaced `=`, a quoted name (`"token": "x"`, `'token': 'x'`), `--name=value`, `--name value`, `Authorization: Bearer value` or, for header names, `x-api-key=value` now has the value replaced with `REDACTED`. Ordinary text of this shape also changes: `password: required` becomes `password: REDACTED` (after a first word `Bearer`, `Basic` or `Negotiate`, the word after that is redacted). Text without a listed name is unchanged. Data you attach to a Sentry event keeps its existing rules.
+- **With the `logs` PII level `NONE`, errors raised while a log record is formatted for OpenTelemetry no longer reach the application.** A log call that fails inside the OpenTelemetry handler no longer raises, and above `NONE` a record whose handler formatter fails is exported instead of dropped, so code that relied on those errors reaching the caller must stop. If you caught these errors around a log call, remove that handling; the failing record is exported with the body `<unprintable>`.
 
 ### Changed
 
