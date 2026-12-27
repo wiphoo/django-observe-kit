@@ -58,6 +58,8 @@ jobs:
       dist-sha256: ${{ steps.checksums.outputs.sha256 }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          fetch-depth: 0  # all origin/* branches, for check_release_commit.py
 
       - name: Install uv
         uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951  # v10.4.2
@@ -78,6 +80,10 @@ jobs:
             echo "::error::Tag '$GITHUB_REF_NAME' does not match project version 'v$version'"
             exit 1
           fi
+
+      - name: Verify the tagged commit is releasable
+        if: github.ref_type == 'tag'
+        run: python -I scripts/check_release_commit.py "$GITHUB_SHA" CHANGELOG.md
 
       # Before anything is uploaded: a missing changelog entry must not be able to
       # fail the release after the (irreversible) PyPI upload.
