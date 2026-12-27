@@ -38,6 +38,7 @@ A pending publisher does not reserve the name; the first upload claims it. If ei
 - Once a version has been published, never move, delete or reuse its tag.
 - Any pushed `v*.*.*` tag starts the publish workflow, so never push one to try something out.
 - GitHub Release notes are that version's `CHANGELOG.md` section.
+- CI refuses a tag whose commit is not on `main` or a `release/X.Y.x` branch, or whose `[Unreleased]` section has entries.
 
 ## Prepare
 
